@@ -36,6 +36,17 @@ class LLMMessage:
     role: str   # "system", "user", or "assistant"
     content: str
 
+@dataclass
+class DeleteConversationResponse:
+    """
+    Response from deleting a conversation.
+    
+    Contains:
+    - success: True if successful, False otherwise
+    - message: Human-readable message
+    """
+    success: bool
+    message: str
 
 @dataclass
 class LLMResponse:

@@ -7,6 +7,7 @@ ENDPOINTS:
   GET  /api/v1/chat/conversations/{id} → Get conversation messages
 """
 
+from app.core.llm.base import DeleteConversationResponse
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
@@ -150,6 +151,23 @@ async def get_conversation(
         tenant_id=user.tenant_id,
     )
 
+
+@router.delete(
+    "/conversations/{conversation_id}",
+    summary="Delete conversation",
+)
+async def delete_conversation(
+    conversation_id: UUID,
+    user: CurrentUser = None,
+    db: AsyncSession = Depends(get_session),
+) -> DeleteConversationResponse:
+    """Delete a conversation."""
+    service = ConversationService(db)
+    return await service.delete_conversation(
+        conversation_id=conversation_id,
+        user_id=user.id,
+        tenant_id=user.tenant_id,
+    )
 
 @router.post(
     "/analyze-query",

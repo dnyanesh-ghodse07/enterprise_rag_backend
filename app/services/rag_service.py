@@ -353,7 +353,7 @@ class RAGService:
         async for token in self.llm.stream(
             messages=messages,
             temperature=plan.temperature,
-            max_tokens=settings.llm_max_response_tokens,
+            max_tokens=settings.llm_max_tokens,
         ):
             full_response.append(token)
             yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
