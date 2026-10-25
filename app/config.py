@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     api_prefix: str = "/api/v1"
     allowed_origins: list[str] = [
         "http://localhost:3000",  # Next.js dev server
+        "http://localhost:5173",
         "http://localhost:8000",  # FastAPI docs
     ]
 

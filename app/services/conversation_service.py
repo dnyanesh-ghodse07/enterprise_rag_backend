@@ -9,11 +9,12 @@ RESPONSIBILITIES:
 - Trim history to fit token budgets
 """
 
+from app.core.llm.base import DeleteConversationResponse
 import logging
 from uuid import UUID
 
 import tiktoken
-from sqlalchemy import select, func
+from sqlalchemy import select, delete, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -134,7 +135,7 @@ class ConversationService:
         self,
         user_id: UUID,
         tenant_id: UUID,
-        limit: int = 20,
+        limit: int = 100,
         offset: int = 0,
     ) -> list[dict]:
         """List conversations for a user."""
@@ -194,3 +195,24 @@ class ConversationService:
             }
             for msg in conversation.messages
         ]
+
+    async def delete_conversation(
+        self,
+        user_id: UUID,
+        tenant_id: UUID,
+        conversation_id: UUID,
+    ) -> DeleteConversationResponse:
+        """Delete a conversation."""
+        await self.db.execute(
+           delete(Conversation)
+            .where(
+                Conversation.id == conversation_id,
+                Conversation.user_id == user_id,
+                Conversation.tenant_id == tenant_id,
+            )
+        )
+        await self.db.commit()
+        return DeleteConversationResponse(
+            success=True,
+            message="Conversation deleted successfully",
+        )
