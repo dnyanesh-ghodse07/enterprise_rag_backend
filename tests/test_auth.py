@@ -145,6 +145,28 @@ async def test_refresh_token_rotates_and_returns_new_tokens() -> None:
 
 
 @pytest.mark.asyncio
+async def test_refresh_token_reuse_revokes_all_sessions() -> None:
+    user_id = uuid4()
+    token = create_refresh_token(user_id)
+
+    db = MagicMock()
+    # First query: search for token in db -> returns None (reuse / theft detected)
+    # Second query in _revoke_all_tokens_for_user -> returns tokens to revoke
+    db.execute = AsyncMock(
+        side_effect=[
+            MagicMock(scalar_one_or_none=lambda: None),
+            MagicMock(scalars=lambda: MagicMock(all=lambda: [])),
+        ]
+    )
+    db.commit = AsyncMock()
+
+    with pytest.raises(AuthenticationError, match="Token reuse detected"):
+        await AuthService(db).refresh_token(token, ip_address="127.0.0.1")
+
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_logout_revokes_refresh_token() -> None:
     token = create_refresh_token(uuid4())
     stored_token = RefreshToken(

@@ -314,7 +314,7 @@ class AuthService:
       # Revoke all tokens for this user as a security measure
       logger.critical("auth.security.token_reuse_detected", extra={
         "user_id": user_id,
-        "token_id": token.id,
+        "token_id": payload.get("jti"),
         "ip_address": ip_address
       })
       await self._revoke_all_tokens_for_user(UUID(user_id))
