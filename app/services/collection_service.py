@@ -125,9 +125,9 @@ class CollectionService:
 
         if not coll:
             raise NotFoundError(
-                message="Collection not found",
-                resource_type="Collection",
-                resource_id=str(collection_id),
+                resource="Collection not found",
+                identifier='Collection',
+                details={"collection_id": str(collection_id), "tenant_id": str(tenant_id)},
             )
 
         # Count documents
@@ -169,9 +169,9 @@ class CollectionService:
 
         if not coll:
             raise NotFoundError(
-                message="Collection not found",
-                resource_type="Collection",
-                resource_id=str(collection_id),
+                resource="Collection not found",
+                identifier='Collection',
+                details={"collection_id": str(collection_id), "tenant_id": str(tenant_id)},
             )
 
         if data.name is not None:
@@ -204,9 +204,9 @@ class CollectionService:
 
         if not coll:
             raise NotFoundError(
-                message="Collection not found",
-                resource_type="Collection",
-                resource_id=str(collection_id),
+                resource="Collection not found",
+                identifier='Collection',
+                details={"document_id": str(collection_id)},
             )
 
         # Move documents to uncategorized
