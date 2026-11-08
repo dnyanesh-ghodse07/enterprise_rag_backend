@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.v1 import health, auth, user, documents, collections, search, chat, agent
+from app.api.v1 import health, auth, user, documents, collections, search, chat, agent, jobs
 
 api_router = APIRouter()
 
@@ -22,3 +22,4 @@ api_router.include_router(chat.router, prefix="/chat", tags=["Chat"])
 
 api_router.include_router(agent.router, prefix="/agent", tags=["Agent"])
 
+api_router.include_router(jobs.router, prefix='/jobs', tags=["Jobs"])

@@ -139,3 +139,7 @@ async def readiness_check() -> HealthResponse:
         content=response.model_dump(mode='json'),
     )
     
+@router.get("/live", summary="Liveness check")
+async def liveness() -> dict:
+    """Process is alive."""
+    return {"status": "alive"}

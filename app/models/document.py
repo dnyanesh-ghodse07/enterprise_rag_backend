@@ -121,6 +121,11 @@ class Document(BaseModel):
         comment="SHA-256 hash of file content",
     )
 
+    @property
+    def storage_path(self) -> str:
+        """Alias for storage_key for pipeline compatibility."""
+        return self.storage_key
+
     # ─── Versioning ───────────────────────────────────────────
     current_version: Mapped[int] = mapped_column(
         Integer,

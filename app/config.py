@@ -104,6 +104,21 @@ class Settings(BaseSettings):
     # Processing
     max_extraction_size_mb: int = 100  # Max file size for extraction
 
+        # ─── Pipeline Settings ───────────────────────────────────
+    pipeline_max_retries: int = 3
+    pipeline_base_delay_seconds: float = 2.0   # Base delay for exponential backoff
+    pipeline_max_delay_seconds: float = 60.0   # Cap on backoff delay
+    pipeline_max_concurrent_jobs: int = 5      # Max parallel jobs per worker
+    
+    # ─── Rate Limiting ───────────────────────────────────────
+    rate_limit_requests_per_minute: int = 60
+    rate_limit_uploads_per_hour: int = 20
+    
+    # ─── Webhook Settings ────────────────────────────────────
+    webhook_timeout_seconds: int = 10
+    webhook_max_retries: int = 3
+
+
     @property
     def max_upload_size_bytes(self) -> int:
         """Convert MB limit to bytes."""

@@ -25,6 +25,7 @@ TOKEN COUNTING:
 import hashlib
 import logging
 import re
+import uuid
 from dataclasses import dataclass, field
 
 import tiktoken
@@ -49,6 +50,11 @@ class Chunk:
     page_number: int | None = None
     section_heading: str | None = None
     metadata: dict = field(default_factory=dict)
+    chunk_id: str | None = None
+
+    def __post_init__(self):
+        if not self.chunk_id:
+            self.chunk_id = str(self.metadata.get("chunk_id") or uuid.uuid4())
     
     @property
     def checksum(self) -> str:
@@ -158,6 +164,31 @@ class ChunkingEngine:
         )
         
         return chunks
+
+    def chunk_text(
+        self,
+        text: str,
+        document_id: str | None = None,
+        document_title: str | None = None,
+    ) -> list[Chunk]:
+        """
+        Split a plain text string into chunks.
+
+        Creates an ExtractionResult representation and runs the chunking pipeline.
+        """
+        if not text or not text.strip():
+            return []
+
+        result = ExtractionResult(
+            text=text,
+            pages=[PageContent(page_number=1, text=text)],
+            metadata={
+                "document_id": document_id,
+                "document_title": document_title,
+            },
+            success=True,
+        )
+        return self.chunk(result)
     
     def _get_initial_segments(self, result: ExtractionResult) -> list[dict]:
         """
@@ -364,3 +395,41 @@ class ChunkingEngine:
             })
         
         return result
+
+
+def chunk_text(
+    text: str,
+    document_id: str | None = None,
+    document_title: str | None = None,
+    chunk_size: int | None = None,
+    chunk_overlap: int | None = None,
+    max_chunks: int | None = None,
+) -> list[Chunk]:
+    """
+    Split text into chunks using ChunkingEngine.
+
+    Args:
+        text: Text to chunk.
+        document_id: Optional document ID.
+        document_title: Optional document title.
+        chunk_size: Target chunk size in tokens.
+        chunk_overlap: Overlap tokens.
+        max_chunks: Maximum chunks limit.
+
+    Returns:
+        list[Chunk]: List of generated Chunk objects.
+    """
+    engine = ChunkingEngine(
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        max_chunks=max_chunks,
+    )
+    return engine.chunk_text(
+        text=text,
+        document_id=document_id,
+        document_title=document_title,
+    )
+
+
+__all__ = ["Chunk", "ChunkingEngine", "chunk_text"]
+

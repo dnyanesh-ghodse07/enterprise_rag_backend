@@ -5,9 +5,12 @@ from sqlalchemy import DateTime, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 try:
-    from uuid_extensions import uuid7
-except ModuleNotFoundError:  # pragma: no cover - compatibility fallback
-    from uuid_v7 import uuid_v7 as uuid7
+    from uuid import uuid7  # Python 3.14+ standard library
+except ImportError:
+    try:
+        from uuid_extensions import uuid7
+    except ImportError:  # pragma: no cover - compatibility fallback
+        from uuid import uuid4 as uuid7
 
 
 class Base(DeclarativeBase):

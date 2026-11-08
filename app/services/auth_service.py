@@ -405,8 +405,6 @@ class AuthService:
       await self.db.commit()
 
   async def change_password(self, user, current_password, new_password) -> None:
-    print("cp---------", current_password)
-    print("np---------", new_password)
     """
     Change the user's password after verifying the current password.
 
