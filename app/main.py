@@ -6,6 +6,9 @@ from fastapi.responses import JSONResponse
 from app.config import get_settings
 from app.core.exceptions import CognixError
 from app.core.vector_store import QdrantService
+from app.core.database import async_session_factory
+from app.core.pipeline.job_queue import job_queue
+from app.middleware.rate_limit import RateLimitMiddleware
 
 settings = get_settings()
 
@@ -36,6 +39,7 @@ async def lifespan(app: FastAPI):
     print(f"🚀 Starting {settings.app_name} v{settings.app_version}")
     print(f"📍 Environment: {settings.environment}")
     print(f"🐛 Debug mode: {settings.debug}")
+
     
     # In future milestones, we'll add:
     # - Database connection verification
@@ -43,9 +47,12 @@ async def lifespan(app: FastAPI):
     # - Qdrant collection creation
     qdrant = QdrantService()
     await qdrant.initialize()
+    await job_queue.start(async_session_factory)
     # - Cache warming
     
     yield  # ← App is running and serving requests
+    # shutdown
+    await job_queue.stop()
     
     # ═══════════════════════════════════════════════════════════
     # SHUTDOWN
@@ -90,6 +97,7 @@ def create_app() -> FastAPI:
     # Without this, your Next.js frontend (localhost:3000) can't call
     # your FastAPI backend (localhost:8000) because browsers block
     # cross-origin requests by default (Same-Origin Policy).
+    app.add_middleware(RateLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,

@@ -1,11 +1,16 @@
 import enum
 from datetime import datetime
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import Boolean, DateTime, String, Enum, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
+
+if TYPE_CHECKING:
+    from app.models.refresh_token import RefreshToken
+    from app.models.tenant import Tenant
 
 
 class UserRole(str, enum.Enum):

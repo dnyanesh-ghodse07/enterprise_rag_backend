@@ -152,6 +152,17 @@ class QdrantService:
                 points=batch,
             )
             logger.info(f"Upserted batch {i // batch_size + 1}: {len(batch)} points")
+
+    async def upsert_batch(
+        self,
+        points: list[dict],
+    ) -> None:
+        """
+        Insert or update vectors in Qdrant.
+        
+        Alias for upsert_chunks for pipeline compatibility.
+        """
+        await self.upsert_chunks(points)
     
     async def search(
         self,

@@ -664,7 +664,7 @@ class DocumentService:
         storage: int = row.storage or 0
 
         if total == 0:
-            return NotFoundError(
+            raise NotFoundError(
                 resource="Documents",
                 identifier=str(tenant_id),
                 details={tenant_id: str(tenant_id)}

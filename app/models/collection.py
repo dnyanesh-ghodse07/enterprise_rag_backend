@@ -14,12 +14,16 @@ WHY FLAT (no nesting):
 - Can add nesting later if needed (parent_id foreign key)
 """
 
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import Boolean, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
+
+if TYPE_CHECKING:
+    from app.models.document import Document
 
 
 class Collection(BaseModel):

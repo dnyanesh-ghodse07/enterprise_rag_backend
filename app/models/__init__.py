@@ -7,6 +7,7 @@ from app.models.document import Document, DocumentStatus
 from app.models.document_version import DocumentVersion
 from app.models.document_chunk import DocumentChunk
 from app.models.conversation import Conversation, Message
+from app.models.jobs import Job
 # Backward-compatible alias for code paths still importing UserRoles
 UserRoles = UserRole
 
@@ -25,5 +26,6 @@ __all__ = [
     "DocumentVersion",
     "DocumentChunk",
     "Conversation",
-    "Message"
+    "Message",
+    "Job"
 ]
