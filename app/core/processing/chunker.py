@@ -51,10 +51,20 @@ class Chunk:
     section_heading: str | None = None
     metadata: dict = field(default_factory=dict)
     chunk_id: str | None = None
+    document_id: str | None = None
+    document_title: str | None = None
 
     def __post_init__(self):
         if not self.chunk_id:
             self.chunk_id = str(self.metadata.get("chunk_id") or uuid.uuid4())
+        if not self.document_id and "document_id" in self.metadata:
+            self.document_id = self.metadata["document_id"]
+        if not self.document_title and "document_title" in self.metadata:
+            self.document_title = self.metadata["document_title"]
+        if self.document_id and "document_id" not in self.metadata:
+            self.metadata["document_id"] = self.document_id
+        if self.document_title and "document_title" not in self.metadata:
+            self.metadata["document_title"] = self.document_title
     
     @property
     def checksum(self) -> str:
@@ -136,6 +146,9 @@ class ChunkingEngine:
         chunks_with_overlap = self._add_overlap(merged_segments)
         
         # Step 5: Create Chunk objects with metadata
+        doc_id = extraction_result.metadata.get("document_id")
+        doc_title = extraction_result.metadata.get("document_title")
+
         chunks = []
         for idx, seg in enumerate(chunks_with_overlap):
             if idx >= self.max_chunks:
@@ -149,13 +162,19 @@ class ChunkingEngine:
             if not content:
                 continue
             
+            seg_metadata = dict(seg.get("metadata", {}))
+            chunk_doc_id = doc_id or seg_metadata.get("document_id")
+            chunk_doc_title = doc_title or seg_metadata.get("document_title")
+
             chunks.append(Chunk(
                 content=content,
                 chunk_index=idx,
                 token_count=self.count_tokens(content),
                 page_number=seg.get("page_number"),
                 section_heading=seg.get("heading"),
-                metadata=seg.get("metadata", {}),
+                metadata=seg_metadata,
+                document_id=chunk_doc_id,
+                document_title=chunk_doc_title,
             ))
         
         logger.info(
