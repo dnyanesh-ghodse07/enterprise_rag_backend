@@ -46,6 +46,8 @@ Use `.env` as your local override file. Use `.env.local` when you need a second,
 
 ### FastAPI Cloud with Neon Postgres and Object Storage
 
+FastAPI Cloud builds Cognix on Python 3.14, as pinned in `pyproject.toml`. This matches local development, CI, and the Docker image. [FastAPI Cloud Python version selection](https://fastapicloud.com/docs/builds-and-deployments/install-dependencies/)
+
 1. Use `enterprise-rag-files` as the private document bucket on the same Neon branch as the Cognix database. Set `S3_BUCKET_NAME=enterprise-rag-files`. Copy the branch's S3 endpoint and region into `AWS_ENDPOINT_URL_S3` and `AWS_REGION`. Use the branch credential's access key ID and S3 secret for `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. The credential needs `storage:write` for document uploads. Cognix authorizes callers before streaming document downloads. [Neon bucket access](https://neon.com/docs/storage/buckets#access-levels) · [Neon storage credentials](https://neon.com/docs/storage/authentication)
 
    Reserve `enterprise-rag-media` for public assets such as profile pictures. The current user API has no profile-picture upload route. [Neon public bucket access](https://neon.com/docs/storage/buckets#access-levels)
