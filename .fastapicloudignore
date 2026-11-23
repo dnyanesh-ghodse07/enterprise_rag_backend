@@ -1,0 +1,15 @@
+# Runtime configuration and local state
+.env
+.env.*
+.fastapicloud/
+uploads/
+data/
+*.key
+*.pem
+
+# Local development files
+tests/
+.github/
+.pytest_cache/
+.ruff_cache/
+.venv/

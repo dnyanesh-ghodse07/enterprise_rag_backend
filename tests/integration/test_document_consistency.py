@@ -1,10 +1,50 @@
+from io import BytesIO
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
+from botocore.response import StreamingBody
+from botocore.stub import Stubber
+
+from app.config import Settings
 from app.core.storage.local import LocalStorage
+from app.core.storage.s3 import S3Storage
 from app.core.vector_store import SearchResult, SearchResults
 from app.models import Document, DocumentVersion, Job, Tenant
 from app.services.search_service import SearchService
+
+
+@pytest.fixture(params=["local", "neon"])
+def document_storage(request, tmp_path):
+    if request.param == "local":
+        yield LocalStorage(str(tmp_path))
+        return
+
+    storage = S3Storage(Settings(
+        storage_backend="s3",
+        s3_bucket_name="documents",
+        s3_endpoint_url="https://br-example.storage.c-2.us-east-2.aws.neon.tech",
+        s3_region="us-east-2",
+        s3_access_key="test-access-key",
+        s3_secret_key="test-secret-key",
+    ))
+    data = BytesIO(b"hello")
+    with Stubber(storage.client) as stub:
+        for key in ("owned.txt", "other.txt"):
+            stub.add_response("put_object", {}, {
+                "Bucket": "documents",
+                "Key": key,
+                "Body": b"hello",
+                "ContentType": "application/octet-stream",
+            })
+        stub.add_response(
+            "get_object",
+            {"Body": StreamingBody(data, 5)},
+            {"Bucket": "documents", "Key": "owned.txt"},
+        )
+        yield storage
+        stub.assert_no_pending_responses()
+    assert data.closed
 
 
 async def test_download_and_job_access_require_active_tenant_document(
@@ -13,10 +53,11 @@ async def test_download_and_job_access_require_active_tenant_document(
     db_session,
     test_user,
     monkeypatch,
-    tmp_path,
+    document_storage,
 ):
-    storage = LocalStorage(str(tmp_path))
+    storage = document_storage
     monkeypatch.setattr("app.api.v1.documents.get_storage", lambda: storage)
+    monkeypatch.setattr("app.services.document_service.get_storage", lambda: storage)
     other_tenant = Tenant(name="Other Organization", slug=f"other-{uuid4().hex}")
     db_session.add(other_tenant)
     await db_session.flush()
@@ -63,8 +104,16 @@ async def test_download_and_job_access_require_active_tenant_document(
     for document in documents:
         await storage.save(document.storage_key, b"hello")
 
-    response = await client.get("/api/v1/documents/files/owned.txt", headers=auth_headers)
+    download = await client.get(f"/api/v1/documents/{owned.id}/download", headers=auth_headers)
+    assert download.status_code == 200
+    assert download.json()["download_url"] == "/api/v1/documents/files/owned.txt"
+    response = await client.get(download.json()["download_url"], headers=auth_headers)
     assert (response.status_code, response.content) == (200, b"hello")
+    if isinstance(storage, LocalStorage):
+        partial = await client.get(
+            download.json()["download_url"], headers={**auth_headers, "Range": "bytes=1-2"}
+        )
+        assert (partial.status_code, partial.content) == (206, b"el")
     assert (
         await client.get("/api/v1/documents/files/other.txt", headers=auth_headers)
     ).status_code == 404

@@ -12,7 +12,8 @@ from alembic import context
 from app.config import get_settings
 from app.models import Base
 
-database_url = get_settings().sqlalchemy_database_url
+settings = get_settings()
+database_url = settings.sqlalchemy_database_url
 target_metadata = Base.metadata
 
 if context.get_x_argument(as_dictionary=True).get("local_only") == "true":
@@ -42,7 +43,11 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
-    engine = create_async_engine(database_url, poolclass=pool.NullPool)
+    engine = create_async_engine(
+        database_url,
+        connect_args=settings.sqlalchemy_database_connect_args,
+        poolclass=pool.NullPool,
+    )
     try:
         async with engine.connect() as connection:
             await connection.run_sync(do_run_migrations)

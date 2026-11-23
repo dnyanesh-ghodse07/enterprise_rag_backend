@@ -12,7 +12,7 @@ Run the commands below from the backend repository root. Install [uv](https://do
 make dev
 ```
 
-This creates `.env` if needed, installs the locked dependencies, waits for PostgreSQL, Redis, and Qdrant, applies Alembic migrations, and starts Uvicorn with reload at `http://127.0.0.1:8000`. Open [Swagger UI](http://127.0.0.1:8000/docs) or check [readiness](http://127.0.0.1:8000/api/v1/health/ready). Auth and health checks work without an OpenAI key. Set `OPENAI_API_KEY` in `.env` for embeddings, document processing, chat, and agents. Restart the API after changing settings. For a remote development database, apply migrations explicitly with `make db-migrate` and start the API with `make backend`.
+This creates `.env` if needed, installs the locked dependencies, waits for PostgreSQL and Qdrant, applies Alembic migrations, and starts Uvicorn with reload at `http://127.0.0.1:8000`. Open [Swagger UI](http://127.0.0.1:8000/docs) or check [readiness](http://127.0.0.1:8000/api/v1/health/ready). Auth and health checks work without an OpenAI key. Set `OPENAI_API_KEY` in `.env` for embeddings, document processing, chat, and agents. Restart the API after changing settings. For a remote development database, apply migrations explicitly with `make db-migrate` and start the API with `make backend`.
 
 | Command | Use |
 | --- | --- |
@@ -24,7 +24,7 @@ This creates `.env` if needed, installs the locked dependencies, waits for Postg
 | `make test` | Run the offline tests and API integration tests against PostgreSQL. |
 | `make down` | Stop infrastructure and retain its volumes. |
 
-Use Ctrl+C to stop the host-based API. Compose publishes PostgreSQL on `127.0.0.1:5434`, Redis on `127.0.0.1:6379`, and Qdrant on `127.0.0.1:6333`. Neo4j is optional and runs with `docker compose --profile graph up -d neo4j`.
+Use Ctrl+C to stop the host-based API. Compose publishes PostgreSQL on `127.0.0.1:5434` and Qdrant on `127.0.0.1:6333`. Neo4j is optional and runs with `docker compose --profile graph up -d neo4j`.
 
 For integration testing, the default is the local Compose database. Set `TEST_DATABASE_URL` to use another test PostgreSQL instance. The test role needs permission to create schemas. The suite creates a unique schema and rolls back each test's changes.
 
@@ -44,13 +44,46 @@ Use `.env` as your local override file. Use `.env.local` when you need a second,
 
 ## Deploying
 
+### FastAPI Cloud with Neon Postgres and Object Storage
+
+1. Use `enterprise-rag-files` as the private document bucket on the same Neon branch as the Cognix database. Set `S3_BUCKET_NAME=enterprise-rag-files`. Copy the branch's S3 endpoint and region into `AWS_ENDPOINT_URL_S3` and `AWS_REGION`. Use the branch credential's access key ID and S3 secret for `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. The credential needs `storage:write` for document uploads. Cognix authorizes callers before streaming document downloads. [Neon bucket access](https://neon.com/docs/storage/buckets#access-levels) · [Neon storage credentials](https://neon.com/docs/storage/authentication)
+
+   Reserve `enterprise-rag-media` for public assets such as profile pictures. The current user API has no profile-picture upload route. [Neon public bucket access](https://neon.com/docs/storage/buckets#access-levels)
+2. Reuse your **Qdrant Cloud Free Tier** cluster for vector search. Set `QDRANT_URL` to the cluster's HTTPS REST endpoint, for example `https://<cluster-id>.<region>.<provider>.cloud.qdrant.io:6333`. Set `QDRANT_API_KEY` to a **Database API key** with manage/write access for collection setup and document indexing. If development and a fresh production database share the cluster, give production its own `QDRANT_COLLECTION_NAME`. Check that the cluster is running before deploying. Qdrant suspends free clusters after a week of inactivity. [Qdrant Cloud connection guide](https://qdrant.tech/documentation/cloud/cluster-access/) · [Qdrant Free Tier](https://qdrant.tech/documentation/cloud/create-cluster/#free-clusters)
+
+   Generate `SECRET_KEY` with `openssl rand -hex 32` and set `OPENAI_API_KEY` for ingestion and chat.
+3. From this backend directory, install the locked dependencies and create or link the FastAPI Cloud app. For a new app, run the following commands. For an existing app, run `uv run --locked fastapi cloud link` after login. [FastAPI Cloud CLI](https://fastapicloud.com/docs/fastapi-cloud-cli/link/)
+
+   ```bash
+   uv sync --locked --no-dev
+   uv run --locked --no-dev fastapi login
+   uv run --locked --no-dev fastapi cloud apps create --name cognix --link
+   ```
+
+4. In the FastAPI Cloud app's **Environment Variables**, fill in [.env.deploy.example](.env.deploy.example). Mark `DATABASE_URL`, `QDRANT_API_KEY`, `SECRET_KEY`, `OPENAI_API_KEY`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` as secrets. For `DATABASE_URL`, paste the Neon connection string or use the Neon integration. Cognix verifies Neon's TLS certificate and hostname. Set `ALLOWED_ORIGINS` to a JSON array of frontend origins, such as `["https://app.example.com"]`. Set the frontend's `VITE_API_URL` to `https://<your-api-domain>/api/v1`. [Cloud environment variables](https://fastapicloud.com/docs/builds-and-deployments/environment-variables/) · [Neon integration](https://fastapicloud.com/docs/integrations/neon-integration/)
+
+   Existing `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY`, and `S3_SECRET_KEY` settings take precedence over their `AWS_*` equivalents. If you already set these overrides, update them with the Neon values or remove them before switching to the `AWS_*` names.
+5. Run migrations once from your machine or a release job before deploying. This creates the table that shares rate-limit counters across API replicas. Supply `NEON_DIRECT_DATABASE_URL` as the **direct** connection string for the same Neon branch and database. `APP_ENV=development` keeps this command independent of local dotenv files and other production credentials. [Neon connection pooling](https://neon.com/docs/connect/connection-pooling) · [FastAPI Cloud database migrations](https://fastapicloud.com/docs/builds-and-deployments/database-migrations/)
+
+   ```bash
+   APP_ENV=development DATABASE_URL="${NEON_DIRECT_DATABASE_URL:?Set the direct Neon connection URL}" \
+     uv run --locked --no-dev alembic upgrade head
+   uv run --locked --no-dev fastapi deploy
+   ```
+
+6. In **Scaling**, set the minimum to one replica for document ingestion to continue while the API is idle. FastAPI Cloud requires Pro to configure an always-on replica. Jobs persist in Neon and resume after a worker returns if the app scales to zero. [FastAPI Cloud autoscaling](https://fastapicloud.com/docs/advanced-features/autoscaling/)
+7. Check `https://<your-api-domain>/api/v1/health/ready` for PostgreSQL, the rate-limit table, Qdrant, and Neon Object Storage. From the frontend, upload a small document, download it, and confirm ingestion reaches a completed state. This checks storage write permissions and the worker in addition to readiness.
+
+When moving an existing installation, copy the uploaded files to the Neon bucket with the same object keys in `Document` and `DocumentVersion` before switching storage. Restore the existing PostgreSQL records and move or rebuild their Qdrant vectors when preserving existing documents and search.
+
+### Docker
+
 Build the same image for each environment and promote it after verification. For a new Docker deployment env file, copy `.env.deploy.example` to `.env.production` and fill in the values.
 
 ```bash
 docker build -t cognix-backend:local .
 docker run --rm --env-file .env.production cognix-backend:local alembic upgrade head
-docker run --rm --env-file .env.production -p 127.0.0.1:8000:8000 \
-  --mount source=cognix-api-uploads,target=/app/uploads cognix-backend:local
+docker run --rm --env-file .env.production -p 127.0.0.1:8000:8000 cognix-backend:local
 ```
 
 The env file in this example is passed by Docker as process variables. In a deployed environment, configure the same variables through the platform's secret manager and runtime settings. Run Alembic once as a release job on the same image before starting the API. A failed migration should fail the release.
@@ -59,20 +92,23 @@ The env file in this example is passed by Docker as process variables. In a depl
 | --- | --- |
 | `APP_ENV` | Set `development`, `staging`, or `production`. The image defaults to `production`. |
 | `DATABASE_URL` | PostgreSQL endpoint reachable from the container. For certificate verification, use `?sslmode=verify-full` and provision the provider CA as needed. |
-| `REDIS_URL` | Redis endpoint reachable from the container. Use `rediss://` when the provider requires TLS. |
 | `QDRANT_URL`, `QDRANT_API_KEY` | Managed Qdrant HTTPS endpoint and its key, when required. |
 | `SECRET_KEY` | Environment-specific random secret. Generate it with `openssl rand -hex 32`. |
 | `OPENAI_API_KEY` | Environment-specific OpenAI key. |
 | `ALLOWED_ORIGINS` | Explicit frontend origins when the frontend calls the API cross-origin. |
-| `STORAGE_LOCAL_PATH` | Persistent writable upload path. The image defaults to `/app/uploads` and runs as UID/GID 1000. |
+| `STORAGE_BACKEND` | Use `s3` with the object storage settings in the template, or `local` with a persistent writable upload path. |
+
+For Docker with `STORAGE_BACKEND=local`, add `--mount source=cognix-api-uploads,target=/app/uploads` to `docker run`. The image defaults to `/app/uploads` and runs as UID/GID 1000. Override the path with `STORAGE_LOCAL_PATH` if you mount the volume elsewhere.
 
 Configure `/api/v1/health/live` as the liveness probe and `/api/v1/health/ready` as the readiness probe. Change the probe paths together if you override `API_PREFIX`.
 
 Deploy a single API instance while uploads use local storage. PostgreSQL stores ingestion jobs and worker leases. The worker reclaims interrupted jobs after the lease expires and retries failures within the configured limit. A recovered job starts its document version again. Run the migration before starting workers. It preserves the current version and assigns new version numbers to any duplicate history rows.
 
-Staging and production share rate-limit counters through Redis. They enforce per-IP API limits and per-tenant upload and AI request limits. Local and test processes use in-memory counters. Configure `RATE_LIMIT_REQUESTS_PER_MINUTE`, `RATE_LIMIT_UPLOADS_PER_HOUR`, and `RATE_LIMIT_AI_REQUESTS_PER_MINUTE` for your workload. When deploying behind a proxy, configure Uvicorn to trust forwarded addresses from the actual proxy only.
+Staging and production store rate-limit counters in PostgreSQL, share them across replicas, and remove expired windows in the background. The counters enforce per-IP API limits and per-tenant upload and AI request limits. Local and test processes use in-memory counters. Configure `RATE_LIMIT_REQUESTS_PER_MINUTE`, `RATE_LIMIT_UPLOADS_PER_HOUR`, and `RATE_LIMIT_AI_REQUESTS_PER_MINUTE` for your workload. When deploying behind a proxy, configure Uvicorn to trust forwarded addresses from the actual proxy only.
 
-Set `DAILY_QUERY_IP_LIMIT_ENABLED=true` to allow 10 authenticated query submissions per IP address each UTC day. Chat, agent, document search, and query analysis share the quota across accounts on the same IP. The 11th submission returns `429` with `Retry-After` until midnight UTC. Set the flag to `false` to disable it. Put it in the local `.env` or the deployed backend's runtime settings and restart the API after a config change. In staging and production, Redis preserves the count across API restarts. Local counts reset when the API restarts.
+Set `DAILY_QUERY_IP_LIMIT_ENABLED=true` to allow 10 authenticated query submissions per IP address each UTC day. Chat, agent, document search, and query analysis share the quota across accounts on the same IP. The 11th submission returns `429` with `Retry-After` until midnight UTC. Set the flag to `false` to disable it. Put it in the local `.env` or the deployed backend's runtime settings and restart the API after a config change. PostgreSQL preserves the count across staging and production API restarts. Local counts reset when the API restarts.
+
+Each quota check adds one PostgreSQL write. Revisit Redis later if monitoring shows those writes adding material request latency or consuming database capacity needed by the application. A deployment switching from Redis starts with fresh counters.
 
 New access tokens default to 30 minutes and are tied to their refresh session, so logout and password changes invalidate them immediately. Access tokens from earlier versions keep their original expiry until the client refreshes or signs in again.
 

@@ -93,5 +93,5 @@ class HealthResponse(BaseModel):
     checks: dict[str, str] = Field(
         default_factory=dict,
         description="Individual component health checks",
-        examples=[{"database": "connected", "redis": "connected", "qdrant": "connected"}],
+        examples=[{"database": "connected", "qdrant": "connected", "storage": "connected"}],
     )

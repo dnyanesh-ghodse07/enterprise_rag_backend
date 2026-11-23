@@ -2,6 +2,7 @@ import os
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from ssl import SSLContext, create_default_context
 from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
@@ -49,10 +50,6 @@ class Settings(BaseSettings):
     database_max_overflow: int = 10  # Extra connections allowed beyond pool_size
     database_pool_timeout: int = 30  # Seconds to wait for a connection
 
-    # ─── Redis ─────────────────────────────────────────────────────
-    redis_url: str = "redis://localhost:6379/0"
-    redis_ttl_seconds: int = 3600  # Default cache TTL: 1 hour
-
     # ─── Authentication ────────────────────────────────────────────
     secret_key: str = "CHANGE-ME-IN-PRODUCTION-USE-OPENSSL-RAND"
     algorithm: str = "HS256"
@@ -92,15 +89,23 @@ class Settings(BaseSettings):
     qdrant_https: bool | None = None
 
     # storage settings
-    storage_backend: str = "local"  # local or s3
+    storage_backend: str = "local"
     storage_local_path: str = str((BACKEND_DIR / "uploads").resolve())
 
-    # s3 settings(for production)
+    # S3-compatible storage. Neon exposes its connection settings as AWS_* variables.
     s3_bucket_name: str = ""
-    s3_region: str = "us-east-1"
-    s3_access_key: str = ""
-    s3_secret_key: str = ""
-    s3_endpoint_url: str = ""  # For S3-compatible services (MinIO, etc.)
+    s3_region: str = Field(
+        default="us-east-1", validation_alias=AliasChoices("s3_region", "AWS_REGION")
+    )
+    s3_access_key: str = Field(
+        default="", validation_alias=AliasChoices("s3_access_key", "AWS_ACCESS_KEY_ID")
+    )
+    s3_secret_key: str = Field(
+        default="", validation_alias=AliasChoices("s3_secret_key", "AWS_SECRET_ACCESS_KEY")
+    )
+    s3_endpoint_url: str = Field(
+        default="", validation_alias=AliasChoices("s3_endpoint_url", "AWS_ENDPOINT_URL_S3")
+    )
 
     # upload limits
     max_upload_size_mb: int = 50  # maximum file size in MB
@@ -159,16 +164,29 @@ class Settings(BaseSettings):
         if url.drivername in {"postgres", "postgresql"}:
             url = url.set(drivername="postgresql+asyncpg")
 
+        if (url.host or "").endswith(".neon.tech"):
+            # asyncpg cannot consume libpq's channel_binding parameter. Verify
+            # the Neon hostname and certificate with the system trust store.
+            return url.difference_update_query(
+                ["ssl", "sslmode", "sslrootcert", "channel_binding"]
+            )
+
         ssl = url.query.get("ssl", url.query.get("sslmode"))
-        if ssl is None and (
-            self.environment in (EnvironmentType.STAGING, EnvironmentType.PRODUCTION)
-            or (url.host or "").endswith(".neon.tech")
-        ):
+        if ssl is None and self.environment in (EnvironmentType.STAGING, EnvironmentType.PRODUCTION):
             ssl = "require"
         if ssl is not None:
             ssl = {"true": "require", "false": "disable"}.get(ssl, ssl)
             url = url.difference_update_query(["sslmode"]).update_query_dict({"ssl": ssl})
         return url
+
+    @property
+    def sqlalchemy_database_connect_args(self) -> dict[str, SSLContext]:
+        url = make_url(self.database_url)
+        if not (url.host or "").endswith(".neon.tech"):
+            return {}
+        root_cert = url.query.get("sslrootcert")
+        cafile = root_cert if isinstance(root_cert, str) and root_cert != "system" else None
+        return {"ssl": create_default_context(cafile=cafile)}
 
     @property
     def qdrant_endpoint(self) -> str:
@@ -203,6 +221,43 @@ class Settings(BaseSettings):
                 raise ValueError("QDRANT_URL must be an HTTP(S) base URL without credentials or a query")
         return value
 
+    @field_validator("storage_backend")
+    @classmethod
+    def validate_storage_backend(cls, value: str) -> str:
+        backend = value.strip().lower()
+        if backend not in {"local", "s3"}:
+            raise ValueError("STORAGE_BACKEND must be local or s3")
+        return backend
+
+    @model_validator(mode="after")
+    def validate_object_storage(self) -> Settings:
+        if self.storage_backend != "s3":
+            return self
+
+        for name in ("s3_bucket_name", "s3_access_key", "s3_secret_key", "s3_region"):
+            if not getattr(self, name).strip():
+                raise ValueError(f"{name.upper()} must be set when STORAGE_BACKEND=s3")
+        if not self.s3_endpoint_url:
+            if self.s3_region == "auto":
+                raise ValueError("S3_ENDPOINT_URL must be set when S3_REGION=auto")
+            return self
+
+        endpoint = urlsplit(self.s3_endpoint_url)
+        schemes = {"https"} if self.environment in (
+            EnvironmentType.STAGING, EnvironmentType.PRODUCTION
+        ) else {"http", "https"}
+        if (
+            endpoint.scheme not in schemes
+            or not endpoint.hostname
+            or endpoint.username is not None
+            or endpoint.password is not None
+            or endpoint.path not in {"", "/"}
+            or endpoint.query
+            or endpoint.fragment
+        ):
+            raise ValueError("S3_ENDPOINT_URL must be an S3 API base URL")
+        return self
+
     @model_validator(mode="after")
     def validate_deployment_settings(self) -> Settings:
         if self.environment not in (EnvironmentType.STAGING, EnvironmentType.PRODUCTION):
@@ -219,12 +274,8 @@ class Settings(BaseSettings):
             raise ValueError("OPENAI_API_KEY must be set in staging and production")
         if not self.database_url.strip() or self.database_url == Settings.model_fields["database_url"].default:
             raise ValueError("DATABASE_URL must point to the deployment database")
-        if not self.redis_url.strip() or self.redis_url == Settings.model_fields["redis_url"].default:
-            raise ValueError("REDIS_URL must point to the deployment Redis instance")
         if not self.qdrant_url and (not self.qdrant_host or self.qdrant_host == "localhost"):
             raise ValueError("QDRANT_URL or QDRANT_HOST must identify the deployment Qdrant instance")
-        if self.storage_backend.lower() != "local":
-            raise ValueError("STORAGE_BACKEND must be local")
         return self
 
 

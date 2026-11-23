@@ -12,6 +12,11 @@ ENDPOINTS:
   GET    /api/v1/documents/{id}/download   → Get download URL
 """
 
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import (
@@ -24,14 +29,13 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, EditorUser, limit_editor_work, limit_upload
 from app.config import get_settings
 from app.core.database import get_session
-from app.core.storage.factory import get_storage
-from app.core.storage.local import LocalStorage
+from app.core.storage import get_storage
 from app.middleware.upload_limit import DETAIL as UPLOAD_SIZE_ERROR
 from app.models.document import DocumentStatus
 from app.schemas.auth import MessageResponse
@@ -234,33 +238,40 @@ async def list_versions(
     service = DocumentService(db)
     return await service.get_versions(document_id, user.tenant_id)
 
+
+async def _download_resources() -> AsyncIterator[AsyncExitStack]:
+    async with AsyncExitStack() as resources:
+        yield resources
+
+
 @router.get(
     "/files/{file_key:path}",
     summary="Download a stored file",
-    description="Serves the actual file from the configured local or cloud storage backend.",
+    description="Streams an authorized document version from its configured storage backend.",
+    response_model=None,
 )
 async def serve_document_file(
     file_key: str,
     user: CurrentUser,
+    resources: Annotated[AsyncExitStack, Depends(_download_resources)],
     db: AsyncSession = Depends(get_session),
-):
-    """Serve an authorized version from local storage."""
+) -> FileResponse | StreamingResponse:
     storage = get_storage()
-    if not isinstance(storage, LocalStorage):
-        raise HTTPException(status_code=404, detail="File not found")
     await DocumentService(db, storage).authorize_file_download(file_key, user.tenant_id)
+
     try:
-        file_path = storage.get_file_path(file_key)
-    except ValueError as exc:
+        download = await resources.enter_async_context(storage.open_download(file_key))
+    except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="File not found") from exc
 
-    if not file_path.exists() or not file_path.is_file():
-        raise HTTPException(status_code=404, detail="File not found")
+    if isinstance(download, Path):
+        return FileResponse(download, filename=download.name, media_type="application/octet-stream")
 
-    return FileResponse(
-        path=file_path,
-        filename=file_path.name,
+    filename = quote(file_key.rsplit("/", 1)[-1], safe="")
+    return StreamingResponse(
+        download,
         media_type="application/octet-stream",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
     )
 
 @router.get(
@@ -274,7 +285,7 @@ async def get_download_url(
     user: CurrentUser = None,
     db: AsyncSession = Depends(get_session),
 ) -> DocumentDownloadResponse:
-    """Generate a temporary download URL for a document."""
+    """Return the authenticated download URL for a document version."""
     service = DocumentService(db)
     return await service.get_download_url(
         document_id,

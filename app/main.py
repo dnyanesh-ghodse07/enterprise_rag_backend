@@ -1,14 +1,14 @@
 """FastAPI application and resource lifecycle."""
 
 import logging
-from contextlib import asynccontextmanager
+from asyncio import CancelledError, create_task
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from redis.asyncio import Redis
 
 from app.api.router import api_router
 from app.config import EnvironmentType, get_settings
@@ -16,6 +16,7 @@ from app.core.database import async_session_factory, engine
 from app.core.exceptions import CognixError
 from app.core.logging_config import setup_logging
 from app.core.pipeline.job_queue import JobQueue
+from app.core.rate_limit_store import PostgresRateLimitStore
 from app.core.vector_store import QdrantService
 from app.middleware.rate_limit import RateLimiter, RateLimitMiddleware
 from app.middleware.upload_limit import UploadLimitMiddleware
@@ -32,6 +33,7 @@ async def lifespan(app: FastAPI):
     )
 
     job_queue = JobQueue()
+    cleanup = None
     try:
         qdrant = QdrantService()
         try:
@@ -39,13 +41,17 @@ async def lifespan(app: FastAPI):
         finally:
             await qdrant.client.close()
         await job_queue.start(async_session_factory)
+        rate_limiter: RateLimiter = app.state.rate_limiter
+        if rate_limiter.store is not None:
+            cleanup = create_task(rate_limiter.store.prune_periodically(), name="rate-limit-cleanup")
         yield
     finally:
+        if cleanup is not None:
+            cleanup.cancel()
+            with suppress(CancelledError):
+                await cleanup
         await job_queue.stop()
         await engine.dispose()
-        redis = app.state.rate_limiter.redis
-        if redis is not None:
-            await redis.aclose()
 
 
 def create_app() -> FastAPI:
@@ -59,10 +65,10 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    redis = None
+    store = None
     if settings.environment in (EnvironmentType.STAGING, EnvironmentType.PRODUCTION):
-        redis = Redis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1)
-    app.state.rate_limiter = RateLimiter(redis)
+        store = PostgresRateLimitStore(engine)
+    app.state.rate_limiter = RateLimiter(store)
     app.add_middleware(
         UploadLimitMiddleware, prefix=settings.api_prefix, file_limit=settings.max_upload_size_bytes
     )

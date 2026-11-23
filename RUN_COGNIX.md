@@ -23,7 +23,7 @@ Set `OPENAI_API_KEY` in `backend/.env` if you want to process documents or use c
 make dev
 ```
 
-This starts PostgreSQL, Redis, and Qdrant, applies migrations, and starts the API. Swagger is at `http://127.0.0.1:8000/docs`.
+This starts PostgreSQL and Qdrant, applies migrations, and starts the API. Swagger is at `http://127.0.0.1:8000/docs`.
 
 For the web app, set this value in `frontend/.env.development.local`.
 
@@ -56,4 +56,8 @@ curl -fsS https://api.example.com/api/v1/health/ready
 
 ## Update the deployed backend
 
-Use [.env.deploy.example](.env.deploy.example) as the template for production runtime settings. Give production its own database, Redis, Qdrant, signing secret, and OpenAI credentials. For Docker, pass the production file with `--env-file .env.production`. Run `alembic upgrade head` with those same settings before starting the updated API. [Docker deployment commands](README.md#deploying)
+Use the deployment template for production runtime settings. Give production its own database, signing secret, and OpenAI credentials. PostgreSQL also stores the shared rate-limit counters. The existing Qdrant Cloud Free Tier cluster can serve production through `QDRANT_URL` and `QDRANT_API_KEY`. [Deployment environment template](.env.deploy.example)
+
+For FastAPI Cloud, follow the instructions for Neon migrations, private Neon Object Storage, and deployment. [FastAPI Cloud deployment](README.md#fastapi-cloud-with-neon-postgres-and-object-storage)
+
+For Docker, pass the production file with `--env-file .env.production`. Run `alembic upgrade head` before starting the updated API. [Docker deployment commands](README.md#docker)

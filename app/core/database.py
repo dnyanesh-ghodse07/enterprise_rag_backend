@@ -40,6 +40,7 @@ settings = get_settings()
 # Think of it as the "parking garage" that holds database connections.
 engine = create_async_engine(
     settings.sqlalchemy_database_url,
+    connect_args=settings.sqlalchemy_database_connect_args,
     # Pool configuration
     pool_size=settings.database_pool_size,  # Normal capacity: 20 connections
     max_overflow=settings.database_max_overflow,  # Emergency capacity: +10 connections

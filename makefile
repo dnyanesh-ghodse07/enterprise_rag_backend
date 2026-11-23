@@ -20,7 +20,7 @@ dev: setup ## Wait for infrastructure, migrate PostgreSQL, and start the reload 
 	APP_ENV=local $(UV_RUN) alembic -x local_only=true upgrade head
 	$(MAKE) backend
 
-db-up: ## Start PostgreSQL, Redis, and Qdrant and wait for health checks
+db-up: ## Start PostgreSQL and Qdrant and wait for health checks
 	$(COMPOSE) up -d --wait --wait-timeout 90
 
 db-down down: ## Stop local infrastructure and keep its volumes

@@ -7,41 +7,30 @@ from time import time
 from uuid import UUID
 
 from fastapi import HTTPException, Request, Response
-from redis.asyncio import Redis
-from redis.exceptions import RedisError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
 from app.config import get_settings
+from app.core.rate_limit_store import PostgresRateLimitStore, RateLimitUnavailable
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
 DAILY_QUERY_IP_LIMIT = 10
 SECONDS_PER_DAY = 24 * 60 * 60
 
-_INCREMENT = """
-local count = redis.call('INCR', KEYS[1])
-if count == 1 then
-    redis.call('EXPIRE', KEYS[1], ARGV[1])
-end
-return count
-"""
-
 
 class RateLimiter:
-    def __init__(self, redis: Redis | None = None) -> None:
-        self.redis = redis
+    def __init__(self, store: PostgresRateLimitStore | None = None) -> None:
+        self.store = store
         self._windows: dict[str, tuple[int, dict[str, int]]] = {}
 
     async def consume(self, bucket: str, identity: str, limit: int, seconds: int) -> int | None:
-        now = time()
-        window = int(now // seconds)
-        retry_after = ceil((window + 1) * seconds - now)
-        if self.redis is not None:
-            count = await self.redis.eval(
-                _INCREMENT, 1, f"cognix:rate:{bucket}:{window}:{identity}", retry_after
-            )
+        if self.store is not None:
+            count, retry_after = await self.store.increment(bucket, identity, seconds)
         else:
+            now = time()
+            window = int(now // seconds)
+            retry_after = ceil((window + 1) * seconds - now)
             previous, counters = self._windows.get(bucket, (window, {}))
             if previous != window:
                 counters = {}
@@ -67,7 +56,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             retry_after = await limiter.consume(
                 "ip", client_ip, settings.rate_limit_requests_per_minute, 60
             )
-        except RedisError:
+        except RateLimitUnavailable:
             logger.exception("Shared rate limiter unavailable")
             return JSONResponse(status_code=503, content={"detail": "Rate limiter unavailable"})
         if retry_after is None:
@@ -137,7 +126,7 @@ async def _enforce_limit(
     limiter: RateLimiter = request.app.state.rate_limiter
     try:
         retry_after = await limiter.consume(bucket, identity, limit, window)
-    except RedisError as exc:
+    except RateLimitUnavailable as exc:
         logger.exception("Shared rate limiter unavailable")
         raise HTTPException(status_code=503, detail="Rate limiter unavailable") from exc
     if retry_after is not None:

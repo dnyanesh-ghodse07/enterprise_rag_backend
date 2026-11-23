@@ -18,19 +18,6 @@ services:
       retries: 20
       start_period: 5s
 
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "127.0.0.1:6379:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 20
-    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
-
   qdrant:
     image: qdrant/qdrant:v1.19.2
     ports:
@@ -69,8 +56,6 @@ services:
 volumes:
   postgres_data:
     name: cognix-postgres-data
-  redis_data:
-    name: cognix-redis-data
   qdrant_data:
     name: cognix-qdrant-v1-19-data
   neo4j_data:

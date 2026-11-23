@@ -132,7 +132,7 @@ def create_access_token(
   1. Check user's remaining budget
   2. Estimate token usage (prompt length)
   3. If over budget → return friendly error
-  4. After call → update usage counter in Redis
+  4. After call → update the usage counter
   """
 
 

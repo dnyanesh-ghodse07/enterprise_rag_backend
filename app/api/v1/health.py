@@ -4,15 +4,17 @@ from datetime import UTC, datetime
 
 import httpx
 from asyncpg import PostgresError
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from redis.asyncio import Redis
-from redis.exceptions import RedisError
-from sqlalchemy import text
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.core.database import engine
+from app.core.exceptions import ExternalServiceError
+from app.core.storage import get_storage
+from app.middleware.rate_limit import RateLimiter
+from app.models.rate_limit import rate_limit_counters
 from app.schemas.common import HealthResponse
 
 router = APIRouter()
@@ -76,46 +78,34 @@ async def health_check() -> HealthResponse:
         }
     }
 )
-async def readiness_check() -> HealthResponse:
+async def readiness_check(request: Request) -> JSONResponse:
     """
     Readiness probe — checks all dependencies.
     
     Checks:
-    - Database connectivity
-    - Redis connectivity  
+    - Database connectivity and the shared rate-limit table when enabled
     - Qdrant connectivity
+    - Storage availability
     
     If any check fails, returns 503 (Service Unavailable).
     
     Used by: Kubernetes readiness probe, load balancers.
     """
     checks: dict[str, str] = {}
-    all_healthy = True
     
     # ─── Database Check ────────────────────────────────────────
+    limiter: RateLimiter = request.app.state.rate_limiter
+    database_check = select(1)
+    if limiter.store is not None:
+        database_check = database_check.select_from(rate_limit_counters).limit(0)
     try:
         async with timeout(2), engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
+            await conn.execute(database_check)
         checks["database"] = "connected"
     except (PostgresError, SQLAlchemyError, OSError) as e:
         logger.warning("database readiness check failed (%s)", type(e).__name__)
         checks["database"] = "unavailable"
-        all_healthy = False
     
-    # ─── Redis Check ───────────────────────────────────────────
-    try:
-        async with Redis.from_url(
-            settings.redis_url,
-            socket_connect_timeout=1,
-            socket_timeout=1,
-        ) as redis:
-            await redis.ping()
-        checks["redis"] = "connected"
-    except (RedisError, ValueError, OSError) as e:
-        logger.warning("redis readiness check failed (%s)", type(e).__name__)
-        checks["redis"] = "unavailable"
-        all_healthy = False
-
     # ─── Qdrant Check ──────────────────────────────────────────
     try:
         health_url = f"{settings.qdrant_endpoint}/healthz"
@@ -130,8 +120,16 @@ async def readiness_check() -> HealthResponse:
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         logger.warning("qdrant readiness check failed (%s)", type(e).__name__)
         checks["qdrant"] = "unavailable"
-        all_healthy = False
     
+    try:
+        async with timeout(5):
+            await get_storage().check_ready()
+        checks["storage"] = "connected"
+    except (ExternalServiceError, OSError) as e:
+        logger.warning("storage readiness check failed (%s)", type(e).__name__)
+        checks["storage"] = "unavailable"
+
+    all_healthy = all(value == "connected" for value in checks.values())
     status_code = 200 if all_healthy else 503
     
     response = HealthResponse(

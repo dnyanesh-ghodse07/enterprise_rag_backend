@@ -1,9 +1,12 @@
 import logging
 from asyncio import gather
+from unittest.mock import AsyncMock
 
 from httpx import ASGITransport, AsyncClient
 
-from app.config import LocalSettings, Settings
+from app import main
+from app.config import EnvironmentType, LocalSettings, Settings
+from app.core.rate_limit_store import PostgresRateLimitStore, RateLimitUnavailable
 from app.main import create_app
 from app.middleware import rate_limit
 
@@ -60,3 +63,25 @@ async def test_rate_limit_resets_and_reports_time_remaining(monkeypatch, caplog)
 
         now = 120
         assert (await client.get("/")).status_code == 200
+
+
+async def test_production_rate_limits_use_postgres_and_fail_closed(monkeypatch):
+    settings = Settings(
+        environment=EnvironmentType.PRODUCTION,
+        debug=False,
+        database_url="postgresql://user:password@db.example.com/cognix",
+        qdrant_url="https://vectors.example.com",
+        secret_key="example-signing-key-1234567890abcdef",
+        openai_api_key="example-key",
+        storage_backend="local",
+        _env_file=None,
+    )
+    monkeypatch.setattr(main, "settings", settings)
+    app = create_app()
+    store = app.state.rate_limiter.store
+    assert isinstance(store, PostgresRateLimitStore)
+    monkeypatch.setattr(store, "increment", AsyncMock(side_effect=RateLimitUnavailable))
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/")).status_code == 503
+        assert (await client.get("/api/v1/health/live")).status_code == 200

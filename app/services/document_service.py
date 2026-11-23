@@ -18,15 +18,16 @@ This is enforced at:
 2. Database RLS (database level, Day 2)
 """
 
-from sqlalchemy import String
-from sqlalchemy import cast
+import logging
 import math
+from urllib.parse import quote
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import NotFoundError, ValidationError
+from app.config import get_settings
+from app.core.exceptions import ExternalServiceError, NotFoundError, ValidationError
 from app.core.file_validator import (
     FileValidator,
     FileValidationError,
@@ -47,6 +48,8 @@ from app.schemas.document import (
     DocumentStatsResponse
 )
 
+logger = logging.getLogger(__name__)
+
 
 class DocumentService:
     """
@@ -56,13 +59,35 @@ class DocumentService:
     - Receives database session and storage backend via constructor
     - All operations are tenant-scoped (user's tenant_id)
     - File validation happens before storage (fail fast)
-    - Metadata and file storage are coordinated (all-or-nothing)
+    - A failed metadata commit triggers cleanup of the uploaded file
     """
 
     def __init__(self, db: AsyncSession, storage: StorageBackend | None = None):
         self.db = db
         self.storage = storage or get_storage()
         self.validator = FileValidator()
+
+    async def _save_upload(self, storage_key: str, content: bytes) -> None:
+        try:
+            await self.storage.save(storage_key, content)
+        except Exception as exc:
+            await self.db.rollback()
+            if isinstance(exc, ExternalServiceError):
+                raise
+            raise ValidationError(
+                message=f"Failed to store file: {exc}",
+                details={"field": "file"},
+            ) from exc
+
+    async def _commit_upload(self, storage_key: str) -> None:
+        try:
+            await self.db.commit()
+        except Exception:
+            try:
+                await self.storage.delete(storage_key)
+            except Exception:
+                logger.exception("Could not remove uploaded file after a database error")
+            raise
 
     async def upload_document(
         self,
@@ -88,8 +113,7 @@ class DocumentService:
         8. Create version 1 record
         9. Commit transaction
 
-        If ANY step fails, nothing is saved.
-        File is cleaned up from storage if DB commit fails.
+        If the database commit fails, attempt to remove the uploaded file.
         """
         # ─── Step 1: Validate ────────────────────────────────
         try:
@@ -155,15 +179,7 @@ class DocumentService:
         document.storage_key = storage_key
 
         # ─── Step 8: Save file to storage ─────────────────────
-        try:
-            await self.storage.save(storage_key, file_content)
-        except Exception as e:
-            # If storage fails, rollback everything
-            await self.db.rollback()
-            raise ValidationError(
-                message=f"Failed to store file: {str(e)}",
-                details={"field": "file"},
-            )
+        await self._save_upload(storage_key, file_content)
 
         # ─── Step 9: Create version record ────────────────────
         version = DocumentVersion(
@@ -179,13 +195,7 @@ class DocumentService:
         self.db.add(version)
 
         # ─── Step 10: Commit ──────────────────────────────────
-        try:
-            await self.db.commit()
-        except Exception:
-            # If DB commit fails, clean up the stored file
-            await self.storage.delete(storage_key)
-            raise
-
+        await self._commit_upload(storage_key)
         await self.db.refresh(document)
 
         return DocumentUploadResponse(
@@ -452,13 +462,7 @@ class DocumentService:
         )
 
         # Store new file
-        try:
-            await self.storage.save(storage_key, file_content)
-        except Exception as e:
-            raise ValidationError(
-                message=f"Failed to store file: {str(e)}",
-                details={"field": "file"},
-            )
+        await self._save_upload(storage_key, file_content)
 
         # Create version record
         version = DocumentVersion(
@@ -482,12 +486,7 @@ class DocumentService:
         doc.filename = safe_filename
         doc.status = DocumentStatus.UPLOADED  # Reset status for reprocessing
 
-        try:
-            await self.db.commit()
-        except Exception:
-            await self.storage.delete(storage_key)
-            raise
-
+        await self._commit_upload(storage_key)
         await self.db.refresh(version)
 
         return DocumentVersionResponse(
@@ -611,16 +610,14 @@ class DocumentService:
             file_size = doc.file_size
             mime_type = doc.mime_type
 
-        # Generate download URL
-        expires_in = 3600  # 1 hour
-        download_url = await self.storage.get_download_url(storage_key, expires_in)
+        download_url = f"{get_settings().api_prefix}/documents/files/{quote(storage_key, safe='/')}"
 
         return DocumentDownloadResponse(
             download_url=download_url,
             filename=doc.filename,
             mime_type=mime_type,
             file_size=file_size,
-            expires_in=expires_in,
+            expires_in=3600,
         )
 
     async def delete_document(
