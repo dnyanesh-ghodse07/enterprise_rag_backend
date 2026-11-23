@@ -1,9 +1,15 @@
-from datetime import datetime,timezone
+import logging
+from asyncio import timeout
+from datetime import UTC, datetime
+
+import httpx
+from asyncpg import PostgresError
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
-import httpx
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.core.database import engine
@@ -12,6 +18,7 @@ from app.schemas.common import HealthResponse
 router = APIRouter()
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 @router.get(
     "",
@@ -50,7 +57,7 @@ async def health_check() -> HealthResponse:
         name=settings.app_name,
         version=settings.app_version,
         environment=settings.environment,
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         checks={}
     )
 
@@ -87,38 +94,42 @@ async def readiness_check() -> HealthResponse:
     
     # ─── Database Check ────────────────────────────────────────
     try:
-        async with engine.connect() as conn:
+        async with timeout(2), engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         checks["database"] = "connected"
-    except Exception as e:
-        checks["database"] = f"error: {str(e)}"
+    except (PostgresError, SQLAlchemyError, OSError) as e:
+        logger.warning("database readiness check failed (%s)", type(e).__name__)
+        checks["database"] = "unavailable"
         all_healthy = False
     
     # ─── Redis Check ───────────────────────────────────────────
-    redis: Redis | None = None
     try:
-        redis = Redis.from_url(
+        async with Redis.from_url(
             settings.redis_url,
             socket_connect_timeout=1,
             socket_timeout=1,
-        )
-        await redis.ping()
+        ) as redis:
+            await redis.ping()
         checks["redis"] = "connected"
-    except Exception as e:
-        checks["redis"] = f"error: {str(e)}"
+    except (RedisError, ValueError, OSError) as e:
+        logger.warning("redis readiness check failed (%s)", type(e).__name__)
+        checks["redis"] = "unavailable"
         all_healthy = False
-    finally:
-        if redis is not None:
-            await redis.aclose()
-    
+
     # ─── Qdrant Check ──────────────────────────────────────────
     try:
-        async with httpx.AsyncClient(timeout=1.0) as client:
-            response = await client.get(f"http://{settings.qdrant_host}:{settings.qdrant_port}/healthz")
+        health_url = f"{settings.qdrant_endpoint}/healthz"
+        headers = {}
+        if settings.qdrant_api_key:
+            headers["api-key"] = settings.qdrant_api_key
+
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            response = await client.get(health_url, headers=headers)
             response.raise_for_status()
         checks["qdrant"] = "connected"
-    except Exception as e:
-        checks["qdrant"] = f"error: {str(e)}"
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        logger.warning("qdrant readiness check failed (%s)", type(e).__name__)
+        checks["qdrant"] = "unavailable"
         all_healthy = False
     
     status_code = 200 if all_healthy else 503
@@ -127,13 +138,10 @@ async def readiness_check() -> HealthResponse:
         status="healthy" if all_healthy else "degraded",
         version=settings.app_version,
         environment=settings.environment,
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         checks=checks,
     )
     
-    # Note: To return a non-200 status code with a model,
-    # we'd use JSONResponse. For now, this returns 200 always.
-    # We'll fix this in a later milestone.
     return JSONResponse(
         status_code=status_code,
         content=response.model_dump(mode='json'),

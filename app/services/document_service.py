@@ -21,7 +21,6 @@ This is enforced at:
 from sqlalchemy import String
 from sqlalchemy import cast
 import math
-from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -409,7 +408,7 @@ class DocumentService:
                 Document.id == document_id,
                 Document.tenant_id == user.tenant_id,
                 Document.is_active == True,  # noqa: E712
-            )
+            ).with_for_update(of=Document)
         )
         doc = result.scalar_one_or_none()
 
@@ -437,7 +436,12 @@ class DocumentService:
         )
 
         # Increment version
-        new_version_num = doc.current_version + 1
+        highest_version = await self.db.scalar(
+            select(func.max(DocumentVersion.version_number)).where(
+                DocumentVersion.document_id == document_id
+            )
+        )
+        new_version_num = max(highest_version or 0, doc.current_version) + 1
 
         # Generate new storage key
         storage_key = self.storage.generate_key(
@@ -509,6 +513,7 @@ class DocumentService:
             select(Document).where(
                 Document.id == document_id,
                 Document.tenant_id == tenant_id,
+                Document.is_active.is_(True),
             )
         )
         if not doc_result.scalar_one_or_none():
@@ -539,6 +544,20 @@ class DocumentService:
             )
             for v in versions
         ]
+
+    async def authorize_file_download(self, storage_key: str, tenant_id: UUID) -> None:
+        version = await self.db.scalar(
+            select(DocumentVersion.id)
+            .join(Document, Document.id == DocumentVersion.document_id)
+            .where(
+                Document.tenant_id == tenant_id,
+                Document.is_active.is_(True),
+                DocumentVersion.storage_key == storage_key,
+            )
+            .limit(1)
+        )
+        if version is None:
+            raise NotFoundError(resource="File", identifier="requested version")
 
     async def get_download_url(
         self,
@@ -705,5 +724,3 @@ class DocumentService:
             count_by_status=count_by_status,
             count_by_collection=counts_by_collection,
         )
-
-        

@@ -13,9 +13,10 @@ STATE MACHINE:
                               └→ failed (max retries)
 """
 
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Integer, String, Text, Float, JSON
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, Float, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import BaseModel
@@ -50,6 +51,10 @@ class Job(BaseModel):
         index=True,
         comment="Document being processed (if applicable)",
     )
+    document_version: Mapped[int | None] = mapped_column(Integer)
+    available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claim_id: Mapped[UUID | None] = mapped_column()
     
     # ─── Status ───────────────────────────────────────────────
     status: Mapped[str] = mapped_column(

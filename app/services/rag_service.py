@@ -19,17 +19,14 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core.embeddings import EmbeddingService
-from app.core.llm import LLMMessage, OpenAIClient, PromptBuilder
+from app.core.llm import OpenAIClient, PromptBuilder
 from app.core.query_intelligence import (
     ContextualCompressor,
     HyDEGenerator,
     QueryPlan,
     QueryRouter,
-    QueryType,
 )
-from app.core.vector_store import QdrantService
-from app.core.vector_store.schemas import SearchResult, SearchResults
+from app.core.vector_store.schemas import SearchResult
 from app.services.conversation_service import ConversationService
 from app.services.search_service import SearchService
 
@@ -59,8 +56,6 @@ class RAGService:
         self.router = QueryRouter()
         self.compressor = ContextualCompressor()
         self.hyde = HyDEGenerator()
-        self.embedder = EmbeddingService()
-        self.qdrant = QdrantService()
     
     async def ask(
         self,
@@ -233,7 +228,6 @@ class RAGService:
         - HyDE-enhanced search
         """
         all_results: list[SearchResult] = []
-        doc_id_strs = [str(d) for d in document_ids] if document_ids else None
         
         if plan.use_hyde:
             # HyDE: embed hypothetical answer instead of question
@@ -241,11 +235,11 @@ class RAGService:
                 plan.rewritten_query
             )
             
-            results = await self.qdrant.search(
+            results = await self.search.vector_search(
                 query_vector=hyde_vector,
-                tenant_id=str(tenant_id),
+                tenant_id=tenant_id,
                 limit=plan.num_chunks,
-                document_ids=doc_id_strs,
+                document_ids=document_ids,
             )
             all_results.extend(results.results)
         

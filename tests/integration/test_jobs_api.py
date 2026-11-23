@@ -3,7 +3,6 @@ Integration tests for the Jobs API.
 """
 
 import pytest
-import pytest_asyncio
 from httpx import AsyncClient
 from uuid import uuid4
 

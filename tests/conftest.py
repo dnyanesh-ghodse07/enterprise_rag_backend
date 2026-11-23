@@ -18,88 +18,89 @@ ISOLATION:
   - Tests can run in parallel
 """
 
-import asyncio
-from typing import AsyncGenerator
+import os
+from collections.abc import AsyncGenerator
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from httpx import AsyncClient, ASGITransport
+from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from unittest.mock import AsyncMock, MagicMock, patch
+from sqlalchemy.pool import NullPool
 
-from app.main import app
-from app.models.base import BaseModel
+from alembic import command
 from app.core.database import get_session
-
+from app.main import create_app
 
 # ─── Database Fixtures ────────────────────────────────────
 
-# Use SQLite in-memory for tests (fast, isolated)
-TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
-
-
-@pytest.fixture(scope="session")
-def event_loop():
-    """Create an event loop for the test session."""
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
-
-
-@pytest_asyncio.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def engine():
-    """Create test database engine (once per test session)."""
-    engine = create_async_engine(
-        TEST_DATABASE_URL,
-        echo=False,
+    """Use a private PostgreSQL schema for this test session."""
+    url = os.getenv(
+        "TEST_DATABASE_URL",
+        "postgresql+asyncpg://cognix:cognix_dev@127.0.0.1:5434/cognix",
     )
-    
-    # Create all tables
-    async with engine.begin() as conn:
-        await conn.run_sync(BaseModel.metadata.create_all)
-    
-    yield engine
-    
-    # Drop all tables
-    async with engine.begin() as conn:
-        await conn.run_sync(BaseModel.metadata.drop_all)
-    
-    await engine.dispose()
+    schema = f"cognix_test_{uuid4().hex}"
+    engine = create_async_engine(
+        url,
+        connect_args={"server_settings": {"search_path": schema}},
+        poolclass=NullPool,
+    )
+    def migrate(connection):
+        config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text(f"CREATE SCHEMA {schema}"))
+            await connection.run_sync(migrate)
+        try:
+            yield engine
+        finally:
+            async with engine.begin() as connection:
+                await connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+    finally:
+        await engine.dispose()
 
 
 @pytest_asyncio.fixture
-async def db_session(engine) -> AsyncGenerator[AsyncSession, None]:
-    """
-    Create an isolated database session for each test.
-    
-    Uses a transaction that is rolled back after the test,
-    ensuring complete isolation between tests.
-    """
-    session_factory = async_sessionmaker(
-        engine, class_=AsyncSession, expire_on_commit=False,
-    )
-    
-    async with session_factory() as session:
-        async with session.begin():
-            yield session
-            # Rollback after each test — complete isolation
-            await session.rollback()
+async def db_session(engine) -> AsyncGenerator[AsyncSession]:
+    """Roll back each test, including changes committed by API handlers."""
+    async with engine.connect() as connection:
+        transaction = await connection.begin()
+        try:
+            session_factory = async_sessionmaker(
+                connection,
+                expire_on_commit=False,
+                join_transaction_mode="create_savepoint",
+            )
+            async with session_factory() as session:
+                yield session
+        finally:
+            await transaction.rollback()
 
 
 # ─── HTTP Client Fixtures ─────────────────────────────────
 
 @pytest_asyncio.fixture
-async def client(db_session) -> AsyncGenerator[AsyncClient, None]:
+async def client(db_session) -> AsyncGenerator[AsyncClient]:
     """
     Async HTTP test client for API endpoint testing.
     
     Overrides the database dependency to use our test session.
     """
+    app = create_app()
+
     # Override the database dependency
     async def override_get_session():
         yield db_session
@@ -113,7 +114,7 @@ async def client(db_session) -> AsyncGenerator[AsyncClient, None]:
     ) as ac:
         yield ac
     
-    app.dependency_overrides.clear()
+    app.dependency_overrides.pop(get_session, None)
 
 
 # ─── Auth Fixtures ────────────────────────────────────────
@@ -121,9 +122,9 @@ async def client(db_session) -> AsyncGenerator[AsyncClient, None]:
 @pytest_asyncio.fixture
 async def test_user(db_session) -> dict:
     """Create a test user and return user data."""
-    from app.models.user import User
-    from app.models.tenant import Tenant
     from app.core.security import hash_password
+    from app.models.tenant import Tenant
+    from app.models.user import User, UserRole
     
     # Create tenant
     tenant = Tenant(
@@ -140,7 +141,7 @@ async def test_user(db_session) -> dict:
         hashed_password=hash_password("testpassword123"),
         full_name="Test User",
         tenant_id=tenant.id,
-        role="admin",
+        role=UserRole.ADMIN,
     )
     db_session.add(user)
     await db_session.flush()
@@ -161,8 +162,9 @@ async def auth_headers(test_user) -> dict:
     from app.core.security import create_access_token
     
     token = create_access_token(
-        user_id=test_user["id"],
-        tenant_id=test_user["tenant_id"],
+        user_id=test_user["user"].id,
+        tenant_id=test_user["tenant"].id,
+        role=test_user["user"].role.value,
     )
     
     return {"Authorization": f"Bearer {token}"}

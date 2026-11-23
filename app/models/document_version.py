@@ -20,7 +20,7 @@ VERSION NUMBERING:
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import BigInteger, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
@@ -41,6 +41,9 @@ class DocumentVersion(BaseModel):
     """
 
     __tablename__ = "document_versions"
+    __table_args__ = (
+        UniqueConstraint("document_id", "version_number", name="uq_document_versions_number"),
+    )
 
     # ─── Parent Document ──────────────────────────────────────
     document_id: Mapped[UUID] = mapped_column(
@@ -61,6 +64,7 @@ class DocumentVersion(BaseModel):
     storage_key: Mapped[str] = mapped_column(
         String(1000),
         nullable=False,
+        index=True,
         comment="Storage key for this version's file",
     )
     file_size: Mapped[int] = mapped_column(

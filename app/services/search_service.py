@@ -18,11 +18,12 @@ import logging
 import time
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.embeddings import EmbeddingService
 from app.core.vector_store import QdrantService, SearchResult, SearchResults
+from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
 
 logger = logging.getLogger(__name__)
@@ -38,8 +39,6 @@ class SearchService:
     
     def __init__(self, db: AsyncSession):
         self.db = db
-        self.embedder = EmbeddingService()
-        self.qdrant = QdrantService()
     
     async def semantic_search(
         self,
@@ -71,8 +70,9 @@ class SearchService:
         start_time = time.time()
         
         # ─── Step 1: Embed the query ──────────────────────────
+        embedder = EmbeddingService()
         try:
-            query_vector = await self.embedder.embed_query(query)
+            query_vector = await embedder.embed_query(query)
         except Exception as e:
             logger.error(f"Query embedding failed: {e}")
             return SearchResults(
@@ -81,26 +81,88 @@ class SearchService:
                 total_found=0,
                 search_time_ms=0,
             )
+        finally:
+            await embedder.client.close()
         
         # ─── Step 2: Search Qdrant ────────────────────────────
-        doc_id_strs = [str(d) for d in document_ids] if document_ids else None
-        
-        results = await self.qdrant.search(
+        results = await self.vector_search(
             query_vector=query_vector,
-            tenant_id=str(tenant_id),
+            tenant_id=tenant_id,
             limit=limit,
             score_threshold=score_threshold,
-            document_ids=doc_id_strs,
+            document_ids=document_ids,
         )
         
         results.query = query
         results.search_time_ms = round((time.time() - start_time) * 1000, 2)
         
         logger.info(
-            f"Search '{query[:50]}...' → {results.total_found} results "
-            f"in {results.search_time_ms}ms"
+            "Search returned %s results in %s ms", results.total_found, results.search_time_ms
         )
         
+        return results
+
+    async def vector_search(
+        self,
+        query_vector: list[float],
+        tenant_id: UUID,
+        limit: int,
+        score_threshold: float | None = None,
+        document_ids: list[UUID] | None = None,
+    ) -> SearchResults:
+        qdrant = QdrantService()
+        try:
+            results = await qdrant.search(
+                query_vector=query_vector,
+                tenant_id=str(tenant_id),
+                limit=min(limit * 5, 500),
+                score_threshold=score_threshold,
+                document_ids=[str(document_id) for document_id in document_ids] if document_ids else None,
+            )
+        finally:
+            await qdrant.client.close()
+
+        candidates = []
+        for hit in results.results:
+            try:
+                candidates.append((hit, UUID(hit.document_id), UUID(hit.chunk_id)))
+            except (ValueError, TypeError, AttributeError):
+                continue
+        if not candidates:
+            return SearchResults(results=[], query=results.query, total_found=0)
+
+        current_chunk = and_(
+            DocumentChunk.document_id == Document.id,
+            DocumentChunk.tenant_id == tenant_id,
+            DocumentChunk.version == Document.current_version,
+        )
+        has_chunks = select(DocumentChunk.id).where(current_chunk).correlate(Document).exists()
+        rows = (await self.db.execute(
+            select(Document.id, Document.current_version, has_chunks, DocumentChunk.id)
+            .outerjoin(DocumentChunk, and_(
+                current_chunk,
+                DocumentChunk.id.in_({chunk_id for _, _, chunk_id in candidates}),
+            ))
+            .where(
+                Document.id.in_({document_id for _, document_id, _ in candidates}),
+                Document.tenant_id == tenant_id,
+                Document.is_active.is_(True),
+            )
+        )).all()
+        versions = {document_id: (version, has_current_chunks)
+                    for document_id, version, has_current_chunks, _ in rows}
+        matching_chunks = {(document_id, chunk_id) for document_id, _, _, chunk_id in rows}
+        visible = []
+        for hit, document_id, chunk_id in candidates:
+            current = versions.get(document_id)
+            if current is None or hit.version != current[0]:
+                continue
+            # Older background jobs indexed Qdrant without creating PostgreSQL chunks.
+            legacy = not hit.metadata.get("canonical_chunk") and not current[1]
+            if legacy or (document_id, chunk_id) in matching_chunks:
+                visible.append(hit)
+        results.results = visible[:limit]
+        results.total_found = len(results.results)
         return results
     
     async def keyword_search(
@@ -126,8 +188,12 @@ class SearchService:
         
         result = await self.db.execute(
             select(DocumentChunk)
+            .join(Document, Document.id == DocumentChunk.document_id)
             .where(
                 DocumentChunk.tenant_id == tenant_id,
+                Document.tenant_id == tenant_id,
+                Document.is_active.is_(True),
+                DocumentChunk.version == Document.current_version,
                 DocumentChunk.content.ilike(search_pattern),
             )
             .order_by(DocumentChunk.chunk_index)

@@ -14,12 +14,12 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, limit_user_work
 from app.core.database import get_session
-from app.schemas.chat import ChatRequest, ChatResponse, ConversationListItem
+from app.schemas.chat import ChatRequest, ConversationListItem
 from app.services.conversation_service import ConversationService
 from app.services.rag_service import RAGService
-from app.core.query_intelligence import classify_query, QueryRouter
+from app.core.query_intelligence import QueryRouter
 from app.core.llm.base import LLMMessage
 
 
@@ -29,6 +29,7 @@ router = APIRouter()
 
 @router.post(
     "/ask",
+    dependencies=[Depends(limit_user_work)],
     summary="Ask Cognix AI a question",
     description=(
         "Ask a question about your documents. "
@@ -171,6 +172,7 @@ async def delete_conversation(
 
 @router.post(
     "/analyze-query",
+    dependencies=[Depends(limit_user_work)],
     summary="Analyze a query without executing it",
     description="Returns the query plan: classification, rewrite, strategy.",
 )

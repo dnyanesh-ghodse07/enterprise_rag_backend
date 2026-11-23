@@ -27,9 +27,12 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, EditorUser
+from app.api.deps import CurrentUser, EditorUser, limit_editor_work, limit_upload
+from app.config import get_settings
 from app.core.database import get_session
 from app.core.storage.factory import get_storage
+from app.core.storage.local import LocalStorage
+from app.middleware.upload_limit import DETAIL as UPLOAD_SIZE_ERROR
 from app.models.document import DocumentStatus
 from app.schemas.auth import MessageResponse
 from app.schemas.document import (
@@ -46,8 +49,20 @@ from app.services.processing_service import ProcessingService
 
 router = APIRouter()
 
+
+async def read_upload(file: UploadFile) -> bytes:
+    limit = get_settings().max_upload_size_bytes
+    if file.size is not None and file.size > limit:
+        raise HTTPException(status_code=413, detail=UPLOAD_SIZE_ERROR)
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(status_code=413, detail=UPLOAD_SIZE_ERROR)
+    return content
+
+
 @router.post(
     "/upload",
+    dependencies=[Depends(limit_upload)],
     response_model=DocumentUploadResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Upload a new document",
@@ -76,7 +91,7 @@ async def upload_document(
     MAX SIZE: 50MB (configurable)
     """
     # Read file content
-    content = await file.read()
+    content = await read_upload(file)
 
     service = DocumentService(db)
     return await service.upload_document(
@@ -180,6 +195,7 @@ async def delete_document(
 
 @router.post(
     "/{document_id}/versions",
+    dependencies=[Depends(limit_upload)],
     response_model=DocumentVersionResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Upload a new version",
@@ -192,7 +208,7 @@ async def upload_new_version(
     db: AsyncSession = Depends(get_session),
 ) -> DocumentVersionResponse:
     """Upload a new version of an existing document."""
-    content = await file.read()
+    content = await read_upload(file)
 
     service = DocumentService(db)
     return await service.upload_new_version(
@@ -225,11 +241,18 @@ async def list_versions(
 )
 async def serve_document_file(
     file_key: str,
-    user: CurrentUser = None,
+    user: CurrentUser,
+    db: AsyncSession = Depends(get_session),
 ):
-    """Serve a stored document file from the active storage backend."""
+    """Serve an authorized version from local storage."""
     storage = get_storage()
-    file_path = storage._resolve_path(file_key)
+    if not isinstance(storage, LocalStorage):
+        raise HTTPException(status_code=404, detail="File not found")
+    await DocumentService(db, storage).authorize_file_download(file_key, user.tenant_id)
+    try:
+        file_path = storage.get_file_path(file_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="File not found") from exc
 
     if not file_path.exists() or not file_path.is_file():
         raise HTTPException(status_code=404, detail="File not found")
@@ -261,6 +284,7 @@ async def get_download_url(
 
 @router.post(
     "/{document_id}/process",
+    dependencies=[Depends(limit_editor_work)],
     summary="Process a document (extract text and chunk)",
     description="Triggers text extraction and chunking for a document.",
     status_code=status.HTTP_202_ACCEPTED,

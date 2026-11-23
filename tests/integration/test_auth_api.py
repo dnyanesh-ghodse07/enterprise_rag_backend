@@ -9,7 +9,6 @@ These tests verify the full auth flow:
 """
 
 import pytest
-import pytest_asyncio
 from httpx import AsyncClient
 
 
@@ -22,25 +21,28 @@ class TestRegistration:
         """Test successful user registration."""
         response = await client.post("/api/v1/auth/register", json={
             "email": "new@example.com",
-            "password": "securepassword123",
+            "password": "SecurePassword123",
             "full_name": "New User",
-            "tenant_name": "New Corp",
+            "tenant": {"name": "New Corp", "slug": "new-corp"},
         })
         
         assert response.status_code == 201
         data = response.json()
-        assert data["email"] == "new@example.com"
+        assert "access_token" in data
+        assert "refresh_token" in data
     
     @pytest.mark.asyncio
     async def test_register_duplicate_email(self, client: AsyncClient, test_user):
         """Test that duplicate email is rejected."""
         response = await client.post("/api/v1/auth/register", json={
             "email": test_user["email"],
-            "password": "password123",
+            "password": "SecurePassword123",
             "full_name": "Duplicate User",
+            "tenant": {"name": "New Corp", "slug": "new-corp"},
         })
         
-        assert response.status_code == 409
+        assert response.status_code == 422
+        assert response.json()["error"]["details"]["field"] == "email"
     
     @pytest.mark.asyncio
     async def test_register_weak_password(self, client: AsyncClient):
@@ -49,6 +51,7 @@ class TestRegistration:
             "email": "weak@example.com",
             "password": "123",
             "full_name": "Weak Password User",
+            "tenant": {"name": "New Corp", "slug": "new-corp"},
         })
         
         assert response.status_code == 422
@@ -63,11 +66,10 @@ class TestLogin:
         """Test successful login returns tokens."""
         response = await client.post(
             "/api/v1/auth/login",
-            data={
-                "username": test_user["email"],
+            json={
+                "email": test_user["email"],
                 "password": test_user["password"],
             },
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         
         assert response.status_code == 200
@@ -81,11 +83,10 @@ class TestLogin:
         """Test that wrong password is rejected."""
         response = await client.post(
             "/api/v1/auth/login",
-            data={
-                "username": test_user["email"],
+            json={
+                "email": test_user["email"],
                 "password": "wrongpassword",
             },
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         
         assert response.status_code == 401
@@ -115,3 +116,45 @@ class TestProtectedRoutes:
         assert response.status_code == 200
         data = response.json()
         assert "email" in data
+
+
+async def test_replaying_rotated_refresh_revokes_replacement(client, test_user):
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": test_user["email"], "password": test_user["password"]},
+    )
+    assert login.status_code == 200
+    original = login.json()["refresh_token"]
+
+    rotated = await client.post("/api/v1/auth/refresh", json={"refresh_token": original})
+    assert rotated.status_code == 200
+    replacement = rotated.json()["refresh_token"]
+
+    replay = await client.post("/api/v1/auth/refresh", json={"refresh_token": original})
+    assert replay.status_code == 401
+    rejected = await client.post("/api/v1/auth/refresh", json={"refresh_token": replacement})
+    assert rejected.status_code == 401
+
+
+async def test_logout_invalidates_access_across_refresh_rotation(client, test_user):
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": test_user["email"], "password": test_user["password"]},
+    )
+    assert login.status_code == 200
+    tokens = login.json()
+    old_access = {"Authorization": f"Bearer {tokens['access_token']}"}
+    rotated = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
+    )
+    assert rotated.status_code == 200
+    new_access = {"Authorization": f"Bearer {rotated.json()['access_token']}"}
+    assert (await client.get("/api/v1/auth/me", headers=old_access)).status_code == 200
+    assert (await client.get("/api/v1/auth/me", headers=new_access)).status_code == 200
+
+    logout = await client.post(
+        "/api/v1/auth/logout", json={"refresh_token": tokens["refresh_token"]}
+    )
+    assert logout.status_code == 200
+    assert (await client.get("/api/v1/auth/me", headers=old_access)).status_code == 401
+    assert (await client.get("/api/v1/auth/me", headers=new_access)).status_code == 401

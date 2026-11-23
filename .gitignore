@@ -5,8 +5,9 @@
 # ─── Environment ───────────────────────────────────────────────
 # CRITICAL: Never commit secrets!
 .env
-.env.local
-.env.production
+.env.*
+!.env.example
+!.env.deploy.example
 
 *.pem
 *.key
@@ -35,6 +36,7 @@ out/
 
 # ─── Testing ──────────────────────────────────────────────────
 .coverage
+coverage.xml
 htmlcov/
 .pytest_cache/
 

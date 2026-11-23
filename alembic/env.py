@@ -2,55 +2,31 @@
 Alembic migration environment configuration.
 """
 
-import sys
-from pathlib import Path
-
-# This MUST be before any app imports
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 import asyncio
-from logging.config import fileConfig
 
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
-from sqlalchemy.ext.asyncio import async_engine_from_config
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
-
-# Import base first, then models to register tables in metadata.
-# Include the document tables here as well; without them Alembic metadata
-# can silently miss the tables that the app later queries.
-from app.models.base import Base
-from app.models.user import User  # noqa: F401
-from app.models.tenant import Tenant  # noqa: F401
-from app.models.refresh_token import RefreshToken  # noqa: F401
-from app.models.collection import Collection  # noqa: F401
-from app.models.document import Document  # noqa: F401
-from app.models.document_version import DocumentVersion  # noqa: F401
-from app.models.document_chunk import DocumentChunk  # noqa: F401
-from app.models.conversation import Conversation, Message  # noqa: F401
-
 from app.config import get_settings
+from app.models import Base
 
-settings = get_settings()
-
-# this is the Alembic Config object
-config = context.config
-
-# override the database URL
-config.set_main_option("sqlalchemy.url", settings.database_url)
-
-# This is the metadata object that Alembic uses to detect model changes
+database_url = get_settings().sqlalchemy_database_url
 target_metadata = Base.metadata
 
-# DEBUG
-print(f"DEBUG env.py: tables = {list(target_metadata.tables.keys())}")
+if context.get_x_argument(as_dictionary=True).get("local_only") == "true":
+    host = database_url.query.get("host", database_url.host)
+    if host not in ("localhost", "127.0.0.1", "::1"):
+        raise SystemExit(
+            "Automatic local migrations require a loopback DATABASE_URL. "
+            "Use make db-migrate for a remote database."
+        )
 
 
 def run_migrations_offline() -> None:
-    url = config.get_main_option("sqlalchemy.url")
     context.configure(
-        url=url,
+        url=database_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -66,18 +42,20 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
-    connectable = async_engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
-    async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
-    await connectable.dispose()
+    engine = create_async_engine(database_url, poolclass=pool.NullPool)
+    try:
+        async with engine.connect() as connection:
+            await connection.run_sync(do_run_migrations)
+    finally:
+        await engine.dispose()
 
 
 def run_migrations_online() -> None:
-    asyncio.run(run_async_migrations())
+    connection = context.config.attributes.get("connection")
+    if connection is not None:
+        do_run_migrations(connection)
+    else:
+        asyncio.run(run_async_migrations())
 
 
 if context.is_offline_mode():

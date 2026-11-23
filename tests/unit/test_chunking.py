@@ -8,7 +8,6 @@ These tests verify that our text chunking works correctly:
 - Edge cases are handled (empty text, very long paragraphs)
 """
 
-import pytest
 
 from app.core.processing import ChunkingEngine
 

@@ -11,9 +11,10 @@ DO NOT USE IN PRODUCTION — local disk is:
 PRODUCTION: Use S3Storage (or equivalent cloud storage)
 """
 
-import os
-import aiofiles
 from pathlib import Path
+from urllib.parse import quote
+
+import aiofiles
 
 from app.core.storage.base import StorageBackend
 from app.config import get_settings
@@ -59,10 +60,14 @@ class LocalStorage(StorageBackend):
         path = (self.root / key).resolve()
 
         # Security check: ensure path is under root
-        if not str(path).startswith(str(self.root)):
-            raise ValueError(f"Invalid storage key: path traversal detected in '{key}'")
+        if path == self.root or not path.is_relative_to(self.root):
+            raise ValueError("Invalid storage key")
 
         return path
+
+    def get_file_path(self, key: str) -> Path:
+        """Resolve an authorized storage key for a streamed download."""
+        return self._resolve_path(key)
 
     async def save(self, key: str, content: bytes) -> str:
         """
@@ -133,7 +138,7 @@ class LocalStorage(StorageBackend):
         Note: expires_in is ignored for local storage.
         """
         # Return a path relative to the API that can serve the file
-        return f"/api/v1/documents/files/{key}"
+        return f"{settings.api_prefix}/documents/files/{quote(key, safe='/')}"
 
     async def get_size(self, key: str) -> int:
         """Get file size from local filesystem."""

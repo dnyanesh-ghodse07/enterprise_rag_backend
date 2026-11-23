@@ -10,9 +10,11 @@ These tools give the agent capabilities beyond simple Q&A:
   - compare: Compare two pieces of information
 """
 
-import json
+import ast
 import logging
 import math
+import operator
+from collections.abc import Callable
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +24,64 @@ from app.core.agent.registry import ToolRegistry
 from app.services.search_service import SearchService
 
 logger = logging.getLogger(__name__)
+
+ARITHMETIC = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+}
+MATH_FUNCTIONS: dict[str, Callable[..., int | float]] = {
+    "abs": abs, "round": round, "min": min, "max": max, "sum": sum,
+    "sqrt": math.sqrt, "log": math.log, "log10": math.log10,
+    "ceil": math.ceil, "floor": math.floor,
+}
+MATH_CONSTANTS = {"pi": math.pi, "e": math.e}
+
+
+def _bounded_power(base: int | float, exponent: int | float) -> int | float:
+    if abs(exponent) > 100:
+        raise ValueError("Exponent is too large")
+    return operator.pow(base, exponent)
+
+
+def calculate_expression(expression: str) -> int | float:
+    """Evaluate bounded arithmetic using only the allowed syntax and functions."""
+    if len(expression) > 256:
+        raise ValueError("Expression is too long")
+    root = ast.parse(expression.strip(), mode="eval")
+    if sum(1 for _ in ast.walk(root)) > 64:
+        raise ValueError("Expression is too complex")
+
+    def number(node: ast.expr) -> int | float:
+        match node:
+            case ast.Constant(value=int() | float() as value) if type(value) in (int, float):
+                result = value
+            case ast.Name(id=name) if name in MATH_CONSTANTS:
+                result = MATH_CONSTANTS[name]
+            case ast.UnaryOp(op=ast.UAdd(), operand=value):
+                result = number(value)
+            case ast.UnaryOp(op=ast.USub(), operand=value):
+                result = -number(value)
+            case ast.BinOp(left=left, op=ast.Pow(), right=right):
+                result = _bounded_power(number(left), number(right))
+            case ast.BinOp(left=left, op=op, right=right) if type(op) in ARITHMETIC:
+                result = ARITHMETIC[type(op)](number(left), number(right))
+            case ast.Call(func=ast.Name(id="pow"), args=[base, exponent], keywords=[]):
+                result = _bounded_power(number(base), number(exponent))
+            case ast.Call(func=ast.Name(id=name), args=args, keywords=[]) if name in MATH_FUNCTIONS:
+                arguments = [tuple(number(item) for item in arg.elts)
+                             if isinstance(arg, ast.Tuple) else number(arg) for arg in args]
+                result = MATH_FUNCTIONS[name](*arguments)
+            case _:
+                raise ValueError("Unsupported arithmetic expression")
+        if type(result) not in (int, float) or not -1e100 <= result <= 1e100:
+            raise ValueError("Result is outside the supported numeric range")
+        return result
+
+    return number(root.body)
 
 
 def create_tool_registry(db: AsyncSession, tenant_id: UUID) -> ToolRegistry:
@@ -86,40 +146,10 @@ def create_tool_registry(db: AsyncSession, tenant_id: UUID) -> ToolRegistry:
     
     # ─── Tool 2: Calculate ────────────────────────────────
     async def calculate(expression: str) -> str:
-        """
-        Evaluate a mathematical expression.
-        
-        SECURITY: We use a restricted evaluator, not eval().
-        Only allows: numbers, +, -, *, /, **, (, ), and math functions.
-        """
-        # Allowed names for safe evaluation
-        safe_dict = {
-            "abs": abs,
-            "round": round,
-            "min": min,
-            "max": max,
-            "sum": sum,
-            "pow": pow,
-            "sqrt": math.sqrt,
-            "log": math.log,
-            "log10": math.log10,
-            "ceil": math.ceil,
-            "floor": math.floor,
-            "pi": math.pi,
-            "e": math.e,
-        }
-        
         try:
-            # Remove any dangerous characters
-            allowed_chars = set("0123456789+-*/().%, ")
-            for char in expression:
-                if char not in allowed_chars and not char.isalpha():
-                    return f"Error: Invalid character '{char}' in expression"
-            
-            result = eval(expression, {"__builtins__": {}}, safe_dict)
-            return f"Result: {result}"
-        except Exception as e:
-            return f"Calculation error: {str(e)}"
+            return f"Result: {calculate_expression(expression)}"
+        except (ArithmeticError, SyntaxError, TypeError, ValueError) as exc:
+            return f"Calculation error: {exc}"
     
     registry.register(Tool(
         name="calculate",

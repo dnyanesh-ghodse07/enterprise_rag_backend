@@ -1,5 +1,5 @@
 import logging
-from app.schemas.auth import UserRegister, TokenResponse, PasswordChange
+from app.schemas.auth import UserRegister, TokenResponse
 from app.core.security import (
   hash_password,
   verify_password,
@@ -9,14 +9,14 @@ from app.core.security import (
   hash_token,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from datetime import datetime, timezone, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.config import get_settings
 from app.models import User, Tenant, RefreshToken, UserRole
-from app.core.exceptions import (AuthenticationError, ValidationError, NotFoundError)
+from app.core.exceptions import (AuthenticationError, ValidationError)
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -105,16 +105,19 @@ class AuthService:
       await self.db.flush()  # Commit both tenant and user together
 
       # Generate tokens
+      session_id = uuid4()
       access_token = create_access_token(
         user_id=user.id, 
         tenant_id=tenant.id, 
-        role=user.role.value
+        role=user.role.value,
+        session_id=session_id,
       )
       refresh_token_str = create_refresh_token(user_id=user.id)
 
       # Store refresh token in database (hashed)
       refresh_token = RefreshToken(
         user_id = user.id,
+        session_id = session_id,
         token_hash = hash_token(refresh_token_str),
         expires_at = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
       )
@@ -155,7 +158,7 @@ class AuthService:
     """
     # Fetch user by email
     result = await self.db.execute(
-      select(User).where(User.email == email)
+      select(User).where(User.email == email).with_for_update(of=User)
     )
     user = result.scalar_one_or_none()
 
@@ -164,7 +167,6 @@ class AuthService:
       logger.warning(
         "auth.login.failure",
         extra={
-            "email": email,
             "ip_address": ip_address,
             "reason": "user_not_found",
         },
@@ -178,7 +180,7 @@ class AuthService:
       logger.warning(
         "auth.login.failure",
         extra={
-            "email": email,
+            "user_id": user.id,
             "ip_address": ip_address,
             "user_agent": user_agent,
             "reason": "invalid_password",
@@ -193,7 +195,7 @@ class AuthService:
       logger.warning(
         "auth.login.failure",
         extra={
-            "email": email,
+            "user_id": user.id,
             "ip_address": ip_address,
             "reason": "account_disabled",
         },
@@ -207,7 +209,7 @@ class AuthService:
       logger.warning(
         "auth.login.failure",
         extra={
-            "email": email,
+            "user_id": user.id,
             "ip_address": ip_address,
             "reason": "tenant_suspended",
         },
@@ -217,10 +219,12 @@ class AuthService:
       )
     
     # generate tokens
+    session_id = uuid4()
     access_token = create_access_token(
       user_id=user.id,
       tenant_id=user.tenant_id,
-      role=user.role.value
+      role=user.role.value,
+      session_id=session_id,
     )
     refresh_token_str = create_refresh_token(user_id=user.id)
 
@@ -229,6 +233,7 @@ class AuthService:
 
     refresh_token_obj = RefreshToken(
       user_id=user.id,
+      session_id=session_id,
       token_hash=hash_token(refresh_token_str),
       expires_at=datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
     )
@@ -300,24 +305,32 @@ class AuthService:
         message="Invalid token payload",
       )
     
-    # find token in database
-    token_hash = hash_token(refresh_token_str)
-    result = await self.db.execute(
-      select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    # Serialize rotation and replay handling for this user.
+    user_uuid = UUID(user_id)
+    user_result = await self.db.execute(
+      select(User).where(User.id == user_uuid).with_for_update(of=User)
     )
+    user = user_result.scalar_one_or_none()
+    if user is None or not user.is_active or not user.tenant.is_active:
+      raise AuthenticationError(message="User or organization account is disabled.")
 
-    stored_token = result.scalar_one_or_none()
+    token_hash = hash_token(refresh_token_str)
+    token_result = await self.db.execute(
+      select(RefreshToken).where(
+        RefreshToken.token_hash == token_hash,
+        RefreshToken.user_id == user_uuid,
+      )
+    )
+    stored_token = token_result.scalar_one_or_none()
 
-    if stored_token is None:
-      # Token not found - possible theft
-      # the original token was revoked or never existed
-      # Revoke all tokens for this user as a security measure
+    if stored_token is None or (stored_token.is_revoked and stored_token.replaced_by_id):
       logger.critical("auth.security.token_reuse_detected", extra={
         "user_id": user_id,
         "token_id": payload.get("jti"),
         "ip_address": ip_address
       })
-      await self._revoke_all_tokens_for_user(UUID(user_id))
+      await self._revoke_all_tokens_for_user(user_uuid)
+      await self.db.commit()
       raise AuthenticationError(
         message="Token reuse detected. All sessions revoked. Please log in again.",
       )
@@ -328,21 +341,12 @@ class AuthService:
         message="Refresh token has been revoked. Please log in again.",
       )
     
-    result = await self.db.execute(
-      select(User).where(User.id == UUID(user_id))
-    )
-    user = result.scalar_one_or_none()
-
-    if user is None or not user.is_active:
-      raise AuthenticationError(
-        message="User account is disabled. Contact support.",
-      )
-    
     # Generate new tokens
     new_access_token = create_access_token(
       user_id=user.id,
       tenant_id=user.tenant_id,
-      role=user.role.value
+      role=user.role.value,
+      session_id=stored_token.session_id,
     )
 
     new_refresh_token_str = create_refresh_token(
@@ -353,6 +357,7 @@ class AuthService:
     new_refresh_token_obj = RefreshToken(
       token_hash=hash_token(new_refresh_token_str),
       user_id=user.id,
+      session_id=stored_token.session_id,
       expires_at=datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
     )
 
@@ -380,29 +385,23 @@ class AuthService:
     )
 
   async def logout(self, refresh_token_str: str) -> None:
-    """
-      Revoke a refresh token (logout).
-      
-      Note: The access token is still valid until it expires.
-      This is a trade-off of stateless JWTs — you can't truly
-      "invalidate" an access token without a blacklist.
-      
-      MITIGATIONS:
-      - Short access token lifetime (30 min)
-      - For immediate invalidation, maintain a Redis blacklist
-        of revoked access tokens (check on every request)
-      - We'll implement this in Day 14 (Caching & Operations)
-      """
+    """Revoke the presented token's session, including any rotated replacement."""
     token_hash = hash_token(refresh_token_str)
     result = await self.db.execute(
       select(RefreshToken).where(RefreshToken.token_hash == token_hash)
     )
     stored_token = result.scalar_one_or_none()
 
-    if stored_token and not stored_token.is_revoked:
-      stored_token.is_revoked = True
-      stored_token.revoked_at = datetime.now(timezone.utc)
-      await self.db.commit()
+    if stored_token is None or stored_token.is_expired:
+      return
+
+    await self.db.execute(select(User.id).where(User.id == stored_token.user_id).with_for_update())
+    await self.db.execute(update(RefreshToken).where(
+      RefreshToken.user_id == stored_token.user_id,
+      RefreshToken.session_id == stored_token.session_id,
+      RefreshToken.is_revoked.is_(False),
+    ).values(is_revoked=True, revoked_at=datetime.now(timezone.utc)))
+    await self.db.commit()
 
   async def change_password(self, user, current_password, new_password) -> None:
     """
@@ -415,7 +414,7 @@ class AuthService:
     - Commit the transaction and log the change
     """
 
-    # Verify the current password matches the stored hash
+    await self.db.refresh(user, with_for_update=True)
     if not verify_password(current_password, user.hashed_password):
       logger.warning("auth.password.change.failure", extra={
         "user_id": getattr(user, "id", None)
@@ -425,7 +424,6 @@ class AuthService:
       )
 
     if not new_password or len(new_password) < 8:
-      print("-----------new password", new_password)
       raise ValidationError(message="New password too short")
     # Hash and update the new password
     user.hashed_password = hash_password(new_password)
@@ -455,6 +453,4 @@ class AuthService:
 
     for token in tokens:
       token.is_revoked = True
-      token.revoked_at = datetime.now(timezone.utc)
-
-    await self.db.commit()
+      token.revoked_at = now

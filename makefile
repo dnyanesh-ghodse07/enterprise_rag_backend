@@ -1,84 +1,73 @@
-# ═══════════════════════════════════════════════════════════════
-# Cognix — Developer Commands
-# ═══════════════════════════════════════════════════════════════
-#
-# Usage:
-#   make help          Show all available commands
-#   make dev           Start everything for development
-#   make down          Stop all services
-#   make test          Run tests
-#   make lint          Run linter
-#
-# ═══════════════════════════════════════════════════════════════
+UV_RUN = uv run --locked
+COMPOSE = docker compose --env-file /dev/null
+APP_ENV ?= local
+API_HOST ?= 127.0.0.1
+API_PORT ?= 8000
 
-.PHONY: help dev down test lint format db-up db-down backend logs clean
+.PHONY: help setup dev db-up db-down down backend backend-local backend-prod \
+	test test-unit test-cov lint format type-check db-migrate db-rollback db-revision \
+	logs logs-backend clean reset
 
-# Default target — shows help
-help: ## Show this help message
-	@echo "╔══════════════════════════════════════════════════╗"
-	@echo "║          Cognix — Developer Commands             ║"
-	@echo "╚══════════════════════════════════════════════════╝"
-	@echo ""
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
-		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
-	@echo ""
+help: ## Show available commands
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_ -]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-# ─── Development ───────────────────────────────────────────
-dev: db-up backend ## Start all services and backend server
+setup: ## Install locked development dependencies and initialize .env
+	@test -e .env || cp .env.example .env
+	uv sync --locked
 
-db-up: ## Start infrastructure services (PostgreSQL, Redis, Qdrant, Neo4j)
-	docker compose up -d
-	@echo "⏳ Waiting for services to be healthy..."
-	@sleep 5
-	@echo "✅ Infrastructure services are running"
+dev: setup ## Wait for infrastructure, migrate PostgreSQL, and start the reload server
+	$(MAKE) db-up
+	APP_ENV=local $(UV_RUN) alembic -x local_only=true upgrade head
+	$(MAKE) backend
 
-db-down: ## Stop infrastructure services
-	docker compose down
+db-up: ## Start PostgreSQL, Redis, and Qdrant and wait for health checks
+	$(COMPOSE) up -d --wait --wait-timeout 90
 
-down: ## Stop everything (infrastructure + app)
-	docker compose down
+db-down down: ## Stop local infrastructure and keep its volumes
+	$(COMPOSE) --profile graph down
 
-backend: ## Start the FastAPI backend server
-	uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+backend backend-local: ## Start the local reload server with existing infrastructure
+	APP_ENV=local $(UV_RUN) uvicorn app.main:app --reload --host $(API_HOST) --port $(API_PORT)
 
-# ─── Testing ───────────────────────────────────────────────
-test: ## Run tests
-	uv run pytest -v
+backend-prod: ## Run the API locally with production settings supplied in the process environment
+	APP_ENV=production $(UV_RUN) uvicorn app.main:app --host $(API_HOST) --port $(API_PORT) --workers 1
 
-test-cov: ## Run tests with coverage report
-	uv run pytest --cov=app --cov-report=html
+test: ## Run unit and integration tests with local PostgreSQL running
+	APP_ENV=testing $(UV_RUN) pytest -m "not evaluation"
 
-# ─── Code Quality ─────────────────────────────────────────
-lint: ## Run linter
-	uv run ruff check .
+test-unit: ## Run tests that require no services
+	APP_ENV=testing $(UV_RUN) pytest --ignore=tests/integration -m "not evaluation"
+
+test-cov: ## Run tests with an HTML coverage report and local PostgreSQL running
+	APP_ENV=testing $(UV_RUN) pytest -m "not evaluation" --cov=app --cov-report=html
+
+lint: ## Run the linter
+	$(UV_RUN) ruff check .
 
 format: ## Format code
-	uv run ruff format .
+	$(UV_RUN) ruff format .
 
-type-check: ## Run type checker
-	uv run mypy app/
+type-check: ## Run the type checker
+	$(UV_RUN) mypy app/
 
-# ─── Database ─────────────────────────────────────────────
-db-migrate: ## Run database migrations
-	uv run alembic upgrade head
+db-migrate: ## Apply migrations using APP_ENV (defaults to local)
+	APP_ENV=$(APP_ENV) $(UV_RUN) alembic upgrade head
 
-db-rollback: ## Rollback last migration
-	uv run alembic downgrade -1
+db-rollback: ## Roll back one migration using APP_ENV (defaults to local)
+	APP_ENV=$(APP_ENV) $(UV_RUN) alembic downgrade -1
 
-db-revision: ## Create a new migration (usage: make db-revision MSG="add users table")
-	uv run alembic revision --autogenerate -m "$(MSG)"
+db-revision: ## Generate a migration with MSG="describe the change"
+	APP_ENV=$(APP_ENV) $(UV_RUN) alembic revision --autogenerate -m "$(MSG)"
 
-# ─── Logs ─────────────────────────────────────────────────
-logs: ## View all service logs
-	docker compose logs -f
+logs: ## Follow infrastructure logs
+	$(COMPOSE) logs -f
 
-logs-backend: ## View backend logs only
-	docker compose logs -f backend
+logs-backend: ## Show where to find the host-based API logs
+	@echo "The API logs are in the terminal running make dev or make backend."
 
-# ─── Cleanup ──────────────────────────────────────────────
-clean: ## Remove all containers and volumes (DESTRUCTIVE!)
-	docker compose down -v
-	@echo "🧹 All containers and volumes removed"
+clean: ## Delete local infrastructure containers and volumes
+	$(COMPOSE) --profile graph down -v
 
-reset: clean db-up ## Full reset — destroy everything and start fresh
-	@echo "🔄 Environment has been reset"
+reset: clean ## Delete local infrastructure data, restart services, and apply migrations
+	$(MAKE) db-up
+	APP_ENV=local $(UV_RUN) alembic -x local_only=true upgrade head

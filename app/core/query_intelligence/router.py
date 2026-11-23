@@ -18,7 +18,6 @@ ROUTING TABLE:
 
 import logging
 from dataclasses import dataclass, field
-from uuid import UUID
 
 from app.core.llm.base import LLMMessage
 from app.core.query_intelligence.classifier import (
@@ -29,7 +28,6 @@ from app.core.query_intelligence.classifier import (
 from app.core.query_intelligence.rewriter import QueryRewriter
 from app.core.query_intelligence.hyde import HyDEGenerator
 from app.core.query_intelligence.multi_query import MultiQueryGenerator
-from app.core.query_intelligence.compressor import ContextualCompressor
 
 logger = logging.getLogger(__name__)
 

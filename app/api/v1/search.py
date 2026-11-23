@@ -10,7 +10,7 @@ ENDPOINTS:
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, EditorUser
+from app.api.deps import CurrentUser, EditorUser, limit_editor_work, limit_user_work
 from app.core.database import get_session
 from app.core.vector_store import QdrantService
 from app.schemas.search import (
@@ -27,6 +27,7 @@ router = APIRouter()
 
 @router.post(
     "",
+    dependencies=[Depends(limit_user_work)],
     response_model=SearchResponse,
     summary="Search documents",
     description=(
@@ -119,6 +120,7 @@ async def search_documents(
 
 @router.post(
     "/embed",
+    dependencies=[Depends(limit_editor_work)],
     summary="Embed document chunks",
     description="Generate embeddings for a document's chunks and store in vector database.",
     status_code=status.HTTP_202_ACCEPTED,
@@ -143,6 +145,7 @@ async def embed_document(
 
 @router.post(
     "/process-and-embed",
+    dependencies=[Depends(limit_editor_work)],
     summary="Full pipeline: process + embed",
     description="Extract text, chunk, embed, and store — all in one call.",
     status_code=status.HTTP_202_ACCEPTED,

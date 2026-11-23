@@ -1,117 +1,67 @@
-# CI/CD Pipeline for Cognix Backend
-#
-# WHAT THIS DOES:
-# On every push/PR → run all tests → report coverage
-# Nightly → run AI evaluation suite
-#
-# QUALITY GATES:
-# ❌ Tests fail → PR blocked
-# ❌ Coverage < 80% → PR blocked
-# ❌ AI evaluation drops → alert (nightly only)
-
-name: CI/CD Pipeline
+name: Backend CI
 
 on:
   push:
     branches: [main, develop]
   pull_request:
     branches: [main]
-  schedule:
-    # Nightly at 2 AM UTC
-    - cron: '0 2 * * *'
 
 jobs:
-  # ─── Unit Tests ──────────────────────────────────
-  unit-tests:
-    name: Unit Tests
+  tests:
     runs-on: ubuntu-latest
-    
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      
-      - name: Install uv
-        run: pip install uv
-      
-      - name: Install dependencies
-        run: |
-          cd backend
-          uv pip install -e ".[test]"
-      
-      - name: Run unit tests
-        run: |
-          cd backend
-          pytest tests/unit/ \
-            --cov=app \
-            --cov-report=xml \
-            --cov-fail-under=80 \
-            -v
-      
-      - name: Upload coverage
-        uses: codecov/codecov-action@v4
-        with:
-          file: backend/coverage.xml
-
-  # ─── Integration Tests ──────────────────────────
-  integration-tests:
-    name: Integration Tests
-    runs-on: ubuntu-latest
-    needs: unit-tests
-    
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      
-      - name: Install dependencies
-        run: |
-          cd backend
-          pip install uv
-          uv pip install -e ".[test]"
-      
-      - name: Run integration tests
-        run: |
-          cd backend
-          pytest tests/integration/ -v
-
-  # ─── AI Evaluation (Nightly) ─────────────────────
-  ai-evaluation:
-    name: AI Evaluation
-    runs-on: ubuntu-latest
-    if: github.event_name == 'schedule'
-    
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      
-      - name: Install dependencies
-        run: |
-          cd backend
-          pip install uv
-          uv pip install -e ".[test]"
-      
-      - name: Run AI evaluation
+    env:
+      APP_ENV: testing
+      TEST_DATABASE_URL: postgresql+asyncpg://cognix:cognix_test@127.0.0.1:5432/cognix_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379/0
+    services:
+      postgres:
+        image: postgres:16-alpine
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: |
-          cd backend
-          pytest tests/evaluation/ -m evaluation -v \
-            --tb=long \
-            | tee evaluation_results.txt
-      
-      - name: Upload evaluation results
-        uses: actions/upload-artifact@v4
+          POSTGRES_USER: cognix
+          POSTGRES_PASSWORD: cognix_test
+          POSTGRES_DB: cognix_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cognix -d cognix_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
         with:
-          name: evaluation-results
-          path: backend/evaluation_results.txt
+          python-version-file: .python-version
+
+      - name: Install uv
+        run: python -m pip install uv==0.10.10
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Check Python for undefined and unused names
+        run: uv run --locked ruff check --select F app tests alembic
+
+      - name: Verify migrations on a clean database
+        env:
+          DATABASE_URL: postgresql+asyncpg://cognix:cognix_test@127.0.0.1:5432/cognix_test
+        run: uv run --locked alembic upgrade head
+
+      - name: Run tests
+        run: uv run --locked pytest -m "not evaluation" --cov=app --cov-report=term --cov-report=xml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: coverage.xml

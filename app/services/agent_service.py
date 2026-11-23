@@ -112,16 +112,7 @@ class AgentService:
             answer=result.answer,
             conversation_id=str(conversation.id),
             trace=trace,
-            metadata=AgentMetadata(
-                total_steps=result.total_steps,
-                total_tokens=result.total_tokens,
-                total_cost=round(result.total_cost, 6),
-                total_duration_ms=round(result.total_duration_ms, 2),
-                was_truncated=result.was_truncated,
-                tools_used=[
-                    s.tool_name for s in result.steps if s.tool_name
-                ],
-            ),
+            metadata=metadata,
         )
     
     async def run_stream(

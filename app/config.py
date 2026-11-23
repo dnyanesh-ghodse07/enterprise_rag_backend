@@ -1,10 +1,23 @@
+import os
+from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from pydantic import field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+class EnvironmentType(StrEnum):
+    """Supported deployment environments."""
+    LOCAL = "local"
+    DEVELOPMENT = "development"
+    STAGING = "staging"
+    PRODUCTION = "production"
+    TESTING = "testing"
 
 
 class Settings(BaseSettings):
@@ -18,8 +31,8 @@ class Settings(BaseSettings):
     # ─── Application ───────────────────────────────────────────────
     app_name: str = "Cognix"
     app_version: str = "0.1.0"
-    debug: bool = False  # NEVER True in production!
-    environment: str = "development"  # development, staging, production
+    debug: bool = Field(default=False, validation_alias="COGNIX_DEBUG")
+    environment: EnvironmentType = EnvironmentType.LOCAL
 
     # ─── API ───────────────────────────────────────────────────────
     api_prefix: str = "/api/v1"
@@ -43,7 +56,7 @@ class Settings(BaseSettings):
     # ─── Authentication ────────────────────────────────────────────
     secret_key: str = "CHANGE-ME-IN-PRODUCTION-USE-OPENSSL-RAND"
     algorithm: str = "HS256"
-    access_token_expire_minutes: int = 300
+    access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
 
     # ─── Embeddings ────────────────────────────────────────────
@@ -69,10 +82,14 @@ class Settings(BaseSettings):
     rag_score_threshold: float = 0.2 # min similarity (0.2 is practical for question-to-chunk cosine similarity)
 
     # ─── Qdrant Settings ─────────────────────────────────────
+    qdrant_url: str = Field(
+        default="", validation_alias=AliasChoices("QDRANT_URL", "QDRANT_CLUSTER", "CLUSTER")
+    )
     qdrant_host: str = "localhost"
     qdrant_port: int = 6333
     qdrant_api_key: str = ""  # For Qdrant Cloud
     qdrant_collection_name: str = "cognix_documents"
+    qdrant_https: bool | None = None
 
     # storage settings
     storage_backend: str = "local"  # local or s3
@@ -104,15 +121,20 @@ class Settings(BaseSettings):
     # Processing
     max_extraction_size_mb: int = 100  # Max file size for extraction
 
-        # ─── Pipeline Settings ───────────────────────────────────
+    # ─── Pipeline Settings ───────────────────────────────────
     pipeline_max_retries: int = 3
     pipeline_base_delay_seconds: float = 2.0   # Base delay for exponential backoff
     pipeline_max_delay_seconds: float = 60.0   # Cap on backoff delay
     pipeline_max_concurrent_jobs: int = 5      # Max parallel jobs per worker
+    pipeline_job_timeout_seconds: int = Field(default=600, gt=0)
     
     # ─── Rate Limiting ───────────────────────────────────────
-    rate_limit_requests_per_minute: int = 60
-    rate_limit_uploads_per_hour: int = 20
+    rate_limit_requests_per_minute: int = Field(
+        default=60, gt=0,
+        validation_alias=AliasChoices("rate_limit_requests_per_minute", "rate_limit_per_minute"),
+    )
+    rate_limit_uploads_per_hour: int = Field(default=20, gt=0)
+    rate_limit_ai_requests_per_minute: int = Field(default=30, gt=0)
     
     # ─── Webhook Settings ────────────────────────────────────
     webhook_timeout_seconds: int = 10
@@ -129,43 +151,124 @@ class Settings(BaseSettings):
         """Parse allowed file types into a set"""
         return {ext.strip() for ext in self.allowed_file_types.split(",")}
 
-    # ─── Logging ───────────────────────────────────────────────────
-    log_level: str = "INFO"
-    log_format: str = "json"  # "json" for production, "text" for development
+    @property
+    def sqlalchemy_database_url(self) -> URL:
+        """Normalize PostgreSQL URLs for SQLAlchemy's asyncpg dialect."""
+        url = make_url(self.database_url)
+        if url.drivername in {"postgres", "postgresql"}:
+            url = url.set(drivername="postgresql+asyncpg")
 
-    # ─── Rate Limiting ─────────────────────────────────────────────
-    rate_limit_per_minute: int = 60
+        ssl = url.query.get("ssl", url.query.get("sslmode"))
+        if ssl is None and (
+            self.environment in (EnvironmentType.STAGING, EnvironmentType.PRODUCTION)
+            or (url.host or "").endswith(".neon.tech")
+        ):
+            ssl = "require"
+        if ssl is not None:
+            ssl = {"true": "require", "false": "disable"}.get(ssl, ssl)
+            url = url.difference_update_query(["sslmode"]).update_query_dict({"ssl": ssl})
+        return url
+
+    @property
+    def qdrant_endpoint(self) -> str:
+        """REST base URL shared by readiness and the Qdrant SDK."""
+        if self.qdrant_url:
+            return self.qdrant_url.rstrip("/")
+        https = self.qdrant_https
+        if https is None:
+            https = bool(self.qdrant_api_key) and self.qdrant_host not in ("localhost", "127.0.0.1", "::1")
+        scheme = "https" if https else "http"
+        host = self.qdrant_host
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"{scheme}://{host}:{self.qdrant_port}"
+
+    log_level: str = "INFO"
+    log_format: str = "json"
 
     model_config = SettingsConfigDict(
-        env_file=".env",  # Read from .env file
         env_file_encoding="utf-8",
-        case_sensitive=False,  # APP_NAME and app_name both work
-        extra="ignore",  # Don't fail on unknown env vars
+        extra="ignore",
+        hide_input_in_errors=True,
     )
 
-    @field_validator("openai_api_key")
-    def validate_openai_api_key(cls, v: str) -> str:
-        if not v.startswith("sk-"):
-            raise ValueError("OpenAI API key must start with 'sk-'")
-        return v
+    @field_validator("qdrant_url")
+    @classmethod
+    def validate_qdrant_url(cls, value: str) -> str:
+        if value:
+            url = urlsplit(value)
+            if (url.scheme not in {"http", "https"} or not url.hostname
+                    or url.username or url.password or url.query or url.fragment):
+                raise ValueError("QDRANT_URL must be an HTTP(S) base URL without credentials or a query")
+        return value
 
     @model_validator(mode="after")
-    def validate_environment(self) -> "Settings":
-        if self.environment == "production" and self.openai_api_key == "":
-            raise ValueError("OpenAI API key must be set in production")
+    def validate_deployment_settings(self) -> Settings:
+        if self.environment not in (EnvironmentType.STAGING, EnvironmentType.PRODUCTION):
+            return self
+
+        if self.debug:
+            raise ValueError("COGNIX_DEBUG must be false in staging and production")
+        if len(self.secret_key.strip()) < 32 or self.secret_key in {
+            Settings.model_fields["secret_key"].default,
+            "dev-secret-key-change-in-production",
+        }:
+            raise ValueError("SECRET_KEY must be a random string of at least 32 characters")
+        if not self.openai_api_key.strip() or self.openai_api_key == "sk-your-key-here":
+            raise ValueError("OPENAI_API_KEY must be set in staging and production")
+        if not self.database_url.strip() or self.database_url == Settings.model_fields["database_url"].default:
+            raise ValueError("DATABASE_URL must point to the deployment database")
+        if not self.redis_url.strip() or self.redis_url == Settings.model_fields["redis_url"].default:
+            raise ValueError("REDIS_URL must point to the deployment Redis instance")
+        if not self.qdrant_url and (not self.qdrant_host or self.qdrant_host == "localhost"):
+            raise ValueError("QDRANT_URL or QDRANT_HOST must identify the deployment Qdrant instance")
+        if self.storage_backend.lower() != "local":
+            raise ValueError("STORAGE_BACKEND must be local")
         return self
 
 
-@lru_cache()  # Singleton pattern — only creates Settings once
-def get_settings() -> Settings:
-    """
-    Returns the application settings.
+class LocalSettings(Settings):
+    debug: bool = Field(default=True, validation_alias="COGNIX_DEBUG")
+    log_level: str = "DEBUG"
+    log_format: str = "text"
+    rate_limit_requests_per_minute: int = Field(
+        default=300, gt=0,
+        validation_alias=AliasChoices("rate_limit_requests_per_minute", "rate_limit_per_minute"),
+    )
 
-    Uses @lru_cache to ensure we only read env vars once.
-    This is important because:
-    1. Reading env vars repeatedly is wasteful
-    2. Settings should be immutable during the app's lifetime
-    3. If we read them multiple times, we might get inconsistent values
-    if someone changes an env var while the app is running
-    """
-    return Settings()
+
+class TestingSettings(Settings):
+    log_level: str = "WARNING"
+    log_format: str = "text"
+
+
+class DeploymentSettings(Settings):
+    allowed_origins: list[str] = Field(default_factory=list)
+
+
+_ENVIRONMENT_ALIASES = {
+    "loc": "local",
+    "dev": "development",
+    "stage": "staging",
+    "prod": "production",
+    "test": "testing",
+}
+
+
+@lru_cache
+def get_settings(env: str | None = None) -> Settings:
+    """Load one settings snapshot. Only local processes read dotenv files."""
+    name = (env or os.getenv("APP_ENV") or os.getenv("ENVIRONMENT") or "local").strip().lower()
+    try:
+        environment = EnvironmentType(_ENVIRONMENT_ALIASES.get(name, name))
+    except ValueError:
+        raise ValueError("APP_ENV must be local, development, staging, production, or testing") from None
+
+    if environment == EnvironmentType.LOCAL:
+        return LocalSettings(
+            environment=environment,
+            _env_file=(BACKEND_DIR / ".env", BACKEND_DIR / ".env.local"),
+        )
+    if environment == EnvironmentType.TESTING:
+        return TestingSettings(environment=environment, _env_file=None)
+    return DeploymentSettings(environment=environment, _env_file=None)
