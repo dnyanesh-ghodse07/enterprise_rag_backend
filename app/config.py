@@ -135,6 +135,7 @@ class Settings(BaseSettings):
     )
     rate_limit_uploads_per_hour: int = Field(default=20, gt=0)
     rate_limit_ai_requests_per_minute: int = Field(default=30, gt=0)
+    daily_query_ip_limit_enabled: bool = False
     
     # ─── Webhook Settings ────────────────────────────────────
     webhook_timeout_seconds: int = 10

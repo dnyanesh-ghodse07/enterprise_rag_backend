@@ -7,12 +7,13 @@ ENDPOINTS:
   GET  /api/v1/search/stats        → Search system statistics
 """
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, EditorUser, limit_editor_work, limit_user_work
 from app.core.database import get_session
 from app.core.vector_store import QdrantService
+from app.middleware.rate_limit import check_daily_query_ip_limit
 from app.schemas.search import (
     EmbedDocumentRequest,
     SearchRequest,
@@ -37,6 +38,7 @@ router = APIRouter()
 )
 async def search_documents(
     request: SearchRequest,
+    http_request: Request,
     user: CurrentUser = None,
     db: AsyncSession = Depends(get_session),
 ) -> SearchResponse:
@@ -72,6 +74,7 @@ async def search_documents(
         "search_time_ms": 45.2
     }
     """
+    await check_daily_query_ip_limit(http_request)
     service = SearchService(db)
     
     if request.search_mode == "keyword":

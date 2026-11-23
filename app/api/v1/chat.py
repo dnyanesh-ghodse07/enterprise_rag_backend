@@ -10,12 +10,13 @@ ENDPOINTS:
 from app.core.llm.base import DeleteConversationResponse
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, limit_user_work
 from app.core.database import get_session
+from app.middleware.rate_limit import check_daily_query_ip_limit
 from app.schemas.chat import ChatRequest, ConversationListItem
 from app.services.conversation_service import ConversationService
 from app.services.rag_service import RAGService
@@ -39,6 +40,7 @@ router = APIRouter()
 )
 async def ask_question(
     request: ChatRequest,
+    http_request: Request,
     user: CurrentUser = None,
     db: AsyncSession = Depends(get_session),
 ):
@@ -81,6 +83,7 @@ async def ask_question(
     ...
     data: {"type": "done", "conversation_id": "uuid"}
     """
+    await check_daily_query_ip_limit(http_request)
     rag = RAGService(db)
     
     if request.stream:
@@ -178,6 +181,7 @@ async def delete_conversation(
 )
 async def analyze_query(
     request: ChatRequest,
+    http_request: Request,
     user: CurrentUser = None,
 ) -> dict:
     """
@@ -188,6 +192,7 @@ async def analyze_query(
     - Understanding the query intelligence pipeline
     - Testing different query phrasings
     """
+    await check_daily_query_ip_limit(http_request)
     router = QueryRouter()
     
     # Simulate chat history if conversation_id provided

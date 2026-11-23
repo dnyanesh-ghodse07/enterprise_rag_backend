@@ -72,6 +72,8 @@ Deploy a single API instance while uploads use local storage. PostgreSQL stores 
 
 Staging and production share rate-limit counters through Redis. They enforce per-IP API limits and per-tenant upload and AI request limits. Local and test processes use in-memory counters. Configure `RATE_LIMIT_REQUESTS_PER_MINUTE`, `RATE_LIMIT_UPLOADS_PER_HOUR`, and `RATE_LIMIT_AI_REQUESTS_PER_MINUTE` for your workload. When deploying behind a proxy, configure Uvicorn to trust forwarded addresses from the actual proxy only.
 
+Set `DAILY_QUERY_IP_LIMIT_ENABLED=true` to allow 10 authenticated query submissions per IP address each UTC day. Chat, agent, document search, and query analysis share the quota across accounts on the same IP. The 11th submission returns `429` with `Retry-After` until midnight UTC. Set the flag to `false` to disable it. Put it in the local `.env` or the deployed backend's runtime settings and restart the API after a config change. In staging and production, Redis preserves the count across API restarts. Local counts reset when the API restarts.
+
 New access tokens default to 30 minutes and are tied to their refresh session, so logout and password changes invalidate them immediately. Access tokens from earlier versions keep their original expiry until the client refreshes or signs in again.
 
 ## Repository organization

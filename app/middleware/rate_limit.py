@@ -1,6 +1,7 @@
 """Fixed-window rate limits for IP addresses and authenticated tenants."""
 
 import logging
+from ipaddress import IPv6Address, ip_address
 from math import ceil
 from time import time
 from uuid import UUID
@@ -15,6 +16,8 @@ from app.config import get_settings
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
+DAILY_QUERY_IP_LIMIT = 10
+SECONDS_PER_DAY = 24 * 60 * 60
 
 _INCREMENT = """
 local count = redis.call('INCR', KEYS[1])
@@ -81,20 +84,65 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
 
 async def check_tenant_limit(request: Request, tenant_id: UUID, *, upload: bool = False) -> None:
-    limiter: RateLimiter = request.app.state.rate_limiter
     bucket, limit, window = (
         ("upload", settings.rate_limit_uploads_per_hour, 3600)
         if upload
         else ("work", settings.rate_limit_ai_requests_per_minute, 60)
     )
+    await _enforce_limit(
+        request,
+        bucket,
+        str(tenant_id),
+        limit,
+        window,
+        detail="Tenant rate limit exceeded. Please slow down.",
+    )
+
+
+async def check_daily_query_ip_limit(request: Request) -> None:
+    if not settings.daily_query_ip_limit_enabled:
+        return
+
+    client_ip = "unknown"
+    if request.client is not None:
+        try:
+            address = ip_address(request.client.host)
+        except ValueError:
+            # Use a single budget when the ASGI server cannot supply a client IP.
+            pass
+        else:
+            if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
+                address = address.ipv4_mapped
+            client_ip = str(address)
+
+    await _enforce_limit(
+        request,
+        "daily-query-ip",
+        client_ip,
+        DAILY_QUERY_IP_LIMIT,
+        SECONDS_PER_DAY,
+        detail=f"Daily limit of {DAILY_QUERY_IP_LIMIT} queries reached.",
+    )
+
+
+async def _enforce_limit(
+    request: Request,
+    bucket: str,
+    identity: str,
+    limit: int,
+    window: int,
+    *,
+    detail: str,
+) -> None:
+    limiter: RateLimiter = request.app.state.rate_limiter
     try:
-        retry_after = await limiter.consume(bucket, str(tenant_id), limit, window)
+        retry_after = await limiter.consume(bucket, identity, limit, window)
     except RedisError as exc:
         logger.exception("Shared rate limiter unavailable")
         raise HTTPException(status_code=503, detail="Rate limiter unavailable") from exc
     if retry_after is not None:
         raise HTTPException(
             status_code=429,
-            detail="Tenant rate limit exceeded. Please slow down.",
+            detail=detail,
             headers={"Retry-After": str(retry_after)},
         )
