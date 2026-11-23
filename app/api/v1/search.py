@@ -7,12 +7,13 @@ ENDPOINTS:
   GET  /api/v1/search/stats        → Search system statistics
 """
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, EditorUser
+from app.api.deps import CurrentUser, EditorUser, limit_editor_work, limit_user_work
 from app.core.database import get_session
 from app.core.vector_store import QdrantService
+from app.middleware.rate_limit import check_daily_query_ip_limit
 from app.schemas.search import (
     EmbedDocumentRequest,
     SearchRequest,
@@ -27,6 +28,7 @@ router = APIRouter()
 
 @router.post(
     "",
+    dependencies=[Depends(limit_user_work)],
     response_model=SearchResponse,
     summary="Search documents",
     description=(
@@ -36,6 +38,7 @@ router = APIRouter()
 )
 async def search_documents(
     request: SearchRequest,
+    http_request: Request,
     user: CurrentUser = None,
     db: AsyncSession = Depends(get_session),
 ) -> SearchResponse:
@@ -71,6 +74,7 @@ async def search_documents(
         "search_time_ms": 45.2
     }
     """
+    await check_daily_query_ip_limit(http_request)
     service = SearchService(db)
     
     if request.search_mode == "keyword":
@@ -119,6 +123,7 @@ async def search_documents(
 
 @router.post(
     "/embed",
+    dependencies=[Depends(limit_editor_work)],
     summary="Embed document chunks",
     description="Generate embeddings for a document's chunks and store in vector database.",
     status_code=status.HTTP_202_ACCEPTED,
@@ -143,6 +148,7 @@ async def embed_document(
 
 @router.post(
     "/process-and-embed",
+    dependencies=[Depends(limit_editor_work)],
     summary="Full pipeline: process + embed",
     description="Extract text, chunk, embed, and store — all in one call.",
     status_code=status.HTTP_202_ACCEPTED,

@@ -70,7 +70,12 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def create_access_token(
-    user_id: UUID, tenant_id: UUID, role: str, expires_delta: timedelta | None = None
+    user_id: UUID,
+    tenant_id: UUID,
+    role: str,
+    expires_delta: timedelta | None = None,
+    *,
+    session_id: UUID | None = None,
 ) -> str:
     """
     Create a JWT access token for a user.
@@ -117,6 +122,8 @@ def create_access_token(
         "iat": int(now.timestamp()),
     }
 
+    if session_id is not None:
+        payload["session_id"] = str(session_id)
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
     """
@@ -125,7 +132,7 @@ def create_access_token(
   1. Check user's remaining budget
   2. Estimate token usage (prompt length)
   3. If over budget → return friendly error
-  4. After call → update usage counter in Redis
+  4. After call → update the usage counter
   """
 
 

@@ -1,23 +1,15 @@
-"""
-Document processing pipeline — orchestrates extraction and chunking.
+"""Extract and persist chunks for a locked, tenant-owned document."""
 
-THE PIPELINE PATTERN:
-Each step in the pipeline:
-1. Receives input from the previous step
-2. Processes it
-3. Passes output to the next step
-4. Handles errors without crashing the whole pipeline
-
-PIPELINE STEPS:
-  Read file → Extract text → Chunk → Save chunks → Update status
-"""
-
+import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
+from app.core.pipeline.retry import PermanentError
 from app.core.processing.chunker import ChunkingEngine
 from app.core.processing.extractors import get_extractor
 from app.core.storage import get_storage
@@ -25,113 +17,81 @@ from app.models.document import Document, DocumentStatus
 from app.models.document_chunk import DocumentChunk
 
 logger = logging.getLogger(__name__)
+Progress = Callable[[str], Awaitable[None]]
+
+
+async def lock_active_document(
+    db: AsyncSession, document_id: UUID, tenant_id: UUID
+) -> Document | None:
+    return await db.scalar(
+        select(Document)
+        .where(
+            Document.id == document_id,
+            Document.tenant_id == tenant_id,
+            Document.is_active.is_(True),
+        )
+        .with_for_update(of=Document)
+        .execution_options(populate_existing=True)
+    )
 
 
 class ProcessingPipeline:
-    """
-    Orchestrates the complete document processing flow.
-
-    USAGE:
-        pipeline = ProcessingPipeline(db)
-        result = await pipeline.process(document_id, tenant_id)
-    """
-
     def __init__(self, db: AsyncSession):
         self.db = db
-        self.storage = get_storage()
-        self.chunker = ChunkingEngine()
 
     async def process(self, document_id: UUID, tenant_id: UUID) -> dict:
-        """
-        Process a document: extract text, chunk, and save.
-
-        Returns a summary dict with processing results.
-        """
-        from sqlalchemy import select
-
-        # ─── Step 1: Load document ────────────────────────────
-        result = await self.db.execute(
-            select(Document).where(
-                Document.id == document_id,
-                Document.tenant_id == tenant_id,
-            )
-        )
-        document = result.scalar_one_or_none()
-
-        if not document:
+        document = await lock_active_document(self.db, document_id, tenant_id)
+        if document is None:
             return {"success": False, "error": "Document not found"}
 
-        # Update status to processing
-        document.status = DocumentStatus.PROCESSING
-        await self.db.commit()
-
         try:
-            # ─── Step 2: Read file from storage ───────────────
-            logger.info(f"Reading file from storage: {document.storage_key}")
-            file_content = await self.storage.get(document.storage_key)
+            result = await self.extract_chunks(document)
+        except PermanentError as exc:
+            document.status = DocumentStatus.ERROR
+            await self.db.commit()
+            return {"success": False, "error": str(exc)}
+        except Exception:
+            await self.db.rollback()
+            logger.exception("Failed to process document %s", document_id)
+            return {"success": False, "error": "Document processing failed"}
 
-            # ─── Step 3: Extract text ─────────────────────────
-            logger.info(f"Extracting text from {document.mime_type}")
-            # return extractor as per mime type
-            extractor = get_extractor(document.mime_type)
+        await self.db.commit()
+        return result
 
-            if not extractor:
-                document.status = DocumentStatus.ERROR
-                await self.db.commit()
-                return {
-                    "success": False,
-                    "error": f"No extractor available for {document.mime_type}",
-                }
+    async def extract_chunks(self, document: Document, progress: Progress | None = None) -> dict:
+        """Replace the current chunks inside the caller's document-lock transaction."""
+        if document.file_size > get_settings().max_extraction_size_mb * 1024 * 1024:
+            raise PermanentError("Document exceeds the extraction size limit")
+        extractor = get_extractor(document.mime_type)
+        if extractor is None:
+            raise PermanentError(f"No extractor available for {document.mime_type}")
 
-            extraction = await extractor.extract(file_content, document.filename)
+        if progress is not None:
+            await progress("extract")
+        file_content = await get_storage().get(document.storage_key)
+        extraction = await extractor.extract(file_content, document.filename)
+        if not extraction.success:
+            raise PermanentError(extraction.error or "Text extraction failed")
+        if extraction.is_empty:
+            raise PermanentError("No text content found in document")
 
-            if not extraction.success:
-                document.status = DocumentStatus.ERROR
-                await self.db.commit()
-                return {
-                    "success": False,
-                    "error": extraction.error or "Text extraction failed",
-                }
+        if progress is not None:
+            await progress("chunk")
+        chunks = await asyncio.to_thread(ChunkingEngine().chunk, extraction)
+        if not chunks:
+            raise PermanentError("Chunking produced no chunks")
 
-            if extraction.is_empty:
-                document.status = DocumentStatus.ERROR
-                await self.db.commit()
-                return {
-                    "success": False,
-                    "error": "No text content found in document",
-                }
-
-            logger.info(
-                f"Extracted {extraction.total_characters} chars "
-                f"from {extraction.total_pages} pages"
+        await self.db.execute(
+            delete(DocumentChunk).where(
+                DocumentChunk.document_id == document.id,
+                DocumentChunk.tenant_id == document.tenant_id,
             )
-
-            # ─── Step 4: Chunk text ───────────────────────────
-            logger.info("Chunking text...")
-            chunks = self.chunker.chunk(extraction)
-
-            if not chunks:
-                document.status = DocumentStatus.ERROR
-                await self.db.commit()
-                return {
-                    "success": False,
-                    "error": "Chunking produced no chunks",
-                }
-
-            logger.info(f"Created {len(chunks)} chunks")
-
-            # ─── Step 5: Delete old chunks ────────────────────
-            # Remove chunks from previous version
-            await self.db.execute(
-                delete(DocumentChunk).where(DocumentChunk.document_id == document_id)
-            )
-
-            # ─── Step 6: Save new chunks ──────────────────────
-            chunk_models = []
-            for chunk in chunks:
-                chunk_model = DocumentChunk(
-                    document_id=document_id,
-                    tenant_id=tenant_id,
+        )
+        self.db.add_all(
+            [
+                DocumentChunk(
+                    document_id=document.id,
+                    tenant_id=document.tenant_id,
                     chunk_index=chunk.chunk_index,
                     content=chunk.content,
                     token_count=chunk.token_count,
@@ -139,52 +99,20 @@ class ProcessingPipeline:
                     section_heading=chunk.section_heading,
                     version=document.current_version,
                     checksum=chunk.checksum,
-                    metadata=chunk.metadata,
+                    doc_metadata=chunk.metadata,
                 )
-                chunk_models.append(chunk_model)
-
-            self.db.add_all(chunk_models)
-
-            # ─── Step 7: Update document status ───────────────
-            document.status = DocumentStatus.READY
-            await self.db.commit()
-
-            total_tokens = sum(c.token_count for c in chunks)
-            avg_tokens = total_tokens // len(chunks) if chunks else 0
-
-            logger.info(
-                f"Processing complete: {len(chunks)} chunks, "
-                f"{total_tokens} total tokens, "
-                f"{avg_tokens} avg tokens/chunk"
-            )
-
-            return {
-                "success": True,
-                "document_id": str(document_id),
-                "chunks_created": len(chunks),
-                "total_tokens": total_tokens,
-                "avg_tokens_per_chunk": avg_tokens,
-                "total_characters": extraction.total_characters,
-                "total_pages": extraction.total_pages,
-                "extraction_metadata": extraction.metadata,
-            }
-
-        except Exception as e:
-            logger.error(f"Processing failed for document {document_id}: {e}")
-            # Rollback the aborted transaction before issuing new SQL.
-            # PostgreSQL marks the transaction as aborted on any error, so
-            # any subsequent statement (including our status update) will raise
-            # InFailedSQLTransactionError unless we rollback first.
-            await self.db.rollback()
-            try:
-                document.status = DocumentStatus.ERROR
-                await self.db.commit()
-            except Exception as update_err:
-                logger.error(
-                    f"Failed to update document {document_id} status to ERROR: {update_err}"
-                )
-                await self.db.rollback()
-            return {
-                "success": False,
-                "error": f"Processing failed: {str(e)}",
-            }
+                for chunk in chunks
+            ]
+        )
+        document.status = DocumentStatus.READY
+        total_tokens = sum(chunk.token_count for chunk in chunks)
+        return {
+            "success": True,
+            "document_id": str(document.id),
+            "chunks_created": len(chunks),
+            "total_tokens": total_tokens,
+            "avg_tokens_per_chunk": total_tokens // len(chunks),
+            "total_characters": extraction.total_characters,
+            "total_pages": extraction.total_pages,
+            "extraction_metadata": extraction.metadata,
+        }

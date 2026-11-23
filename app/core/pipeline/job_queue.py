@@ -1,156 +1,226 @@
-"""
-In-process job queue using asyncio.
-
-WHY IN-PROCESS (not Celery):
-For a single-server deployment, an in-process queue is simpler:
-  ✅ No Redis dependency for the queue itself
-  ✅ No separate worker process to manage
-  ✅ Easier to debug (everything in one process)
-  ✅ Good enough for 90% of use cases
-
-WHEN TO UPGRADE TO CELERY:
-  - Multiple server instances (horizontal scaling)
-  - Need persistent queue (survives server restart)
-  - Need scheduled tasks (cron-like)
-  - Processing > 100 documents/hour
-
-The PipelineService abstracts the queue, so switching
-from asyncio.Queue to Celery requires changing only this file.
-"""
+"""Claim and run durable document jobs stored in PostgreSQL."""
 
 import asyncio
 import logging
-from uuid import UUID
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from time import monotonic
+from uuid import UUID, uuid4
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
 from app.core.pipeline.executor import PipelineExecutor
 from app.core.pipeline.retry import PermanentError
+from app.core.pipeline.stages import STAGE_PROGRESS
 from app.models.jobs import Job
 
-settings = get_settings()
 logger = logging.getLogger(__name__)
+settings = get_settings()
+POLL_INTERVAL_SECONDS = 1
+
+
+@dataclass(frozen=True)
+class Claim:
+    job_id: UUID
+    claim_id: UUID
+    document_id: UUID | None
+    tenant_id: UUID
+    document_version: int | None
+    job_type: str
+    retry_count: int
+    max_retries: int
 
 
 class JobQueue:
-    """
-    Async job queue for background processing.
-    
-    Runs as a background task within the FastAPI process.
-    Processes jobs concurrently up to max_concurrent.
-    """
-    
-    def __init__(self):
-        self._queue: asyncio.Queue[UUID] = asyncio.Queue()
-        self._running = False
-        self._workers: list[asyncio.Task] = []
-        self._semaphore = asyncio.Semaphore(
-            settings.pipeline_max_concurrent_jobs
-        )
-    
-    async def start(self, db_factory) -> None:
-        """
-        Start the job queue workers.
-        
-        Call this when the FastAPI app starts.
-        """
-        self._running = True
+    def __init__(self) -> None:
+        self._workers: list[asyncio.Task[None]] = []
+        self._db_factory: async_sessionmaker[AsyncSession]
+
+    async def start(self, db_factory: async_sessionmaker[AsyncSession]) -> None:
         self._db_factory = db_factory
-        
-        # Start worker tasks
-        for i in range(settings.pipeline_max_concurrent_jobs):
-            worker = asyncio.create_task(
-                self._worker_loop(worker_id=i),
-                name=f"job-worker-{i}",
-            )
-            self._workers.append(worker)
-        
-        logger.info(
-            f"Job queue started with {settings.pipeline_max_concurrent_jobs} workers"
-        )
-    
+        self._workers = [
+            asyncio.create_task(self._worker_loop(), name=f"job-worker-{worker}")
+            for worker in range(settings.pipeline_max_concurrent_jobs)
+        ]
+
     async def stop(self) -> None:
-        """Stop the job queue gracefully."""
-        self._running = False
-        
-        # Cancel workers
         for worker in self._workers:
             worker.cancel()
-        
         await asyncio.gather(*self._workers, return_exceptions=True)
-        logger.info("Job queue stopped")
-    
-    async def enqueue(self, job_id: UUID) -> None:
-        """Add a job to the queue."""
-        await self._queue.put(job_id)
-        logger.info(f"Job {job_id} enqueued (queue size: {self._queue.qsize()})")
-    
-    async def _worker_loop(self, worker_id: int) -> None:
-        """Main worker loop — picks up and processes jobs."""
-        while self._running:
+        self._workers.clear()
+
+    async def _worker_loop(self) -> None:
+        while True:
             try:
-                # Wait for a job (with timeout to check _running flag)
-                try:
-                    job_id = await asyncio.wait_for(
-                        self._queue.get(), timeout=5.0
-                    )
-                except asyncio.TimeoutError:
+                claim = await self._claim_next()
+                if claim is not None:
+                    await self._run(claim)
                     continue
-                
-                async with self._semaphore:
-                    await self._process_job(job_id, worker_id)
-            
             except asyncio.CancelledError:
-                break
-            except Exception as e:
-                logger.error(f"Worker {worker_id} error: {e}")
-                await asyncio.sleep(1)  # Prevent tight error loops
-    
-    async def _process_job(self, job_id: UUID, worker_id: int) -> None:
-        """Process a single job."""
-        logger.info(f"Worker {worker_id}: Processing job {job_id}")
-        
-        async with self._db_factory() as db:
-            # Load the job
-            result = await db.execute(
-                select(Job).where(Job.id == job_id)
+                raise
+            except Exception:
+                logger.exception("Document worker failed")
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
+
+    async def _claim_next(self) -> Claim | None:
+        now = datetime.now(UTC)
+        async with self._db_factory.begin() as db:
+            job = await db.scalar(
+                select(Job)
+                .where(
+                    or_(
+                        Job.status.in_(("queued", "retrying"))
+                        & or_(Job.available_at.is_(None), Job.available_at <= now),
+                        (Job.status == "processing")
+                        & or_(Job.lease_until.is_(None), Job.lease_until <= now),
+                    )
+                )
+                .order_by(Job.created_at)
+                .limit(1)
+                .with_for_update(skip_locked=True)
             )
-            job = result.scalar_one_or_none()
-            
-            if not job:
-                logger.error(f"Job {job_id} not found")
-                return
-            
-            if job.status not in ("queued", "retrying"):
-                logger.warning(f"Job {job_id} status is '{job.status}', skipping")
-                return
-            
-            # Execute the pipeline
-            executor = PipelineExecutor(db)
-            
-            try:
-                if job.job_type == "document_processing":
-                    await executor.process_document(job)
-                else:
-                    logger.error(f"Unknown job type: {job.job_type}")
+            if job is None:
+                return None
+
+            if job.status == "processing":
+                if job.retry_count >= job.max_retries:
                     job.status = "failed"
-                    job.error_message = f"Unknown job type: {job.job_type}"
-                    await db.commit()
-            
-            except PermanentError as e:
-                logger.error(f"Job {job_id} permanently failed: {e}")
-                # Already marked as failed in executor
-            
-            except Exception as e:
-                logger.error(f"Job {job_id} failed (will retry): {e}")
-                # Re-enqueue if retries remaining
-                if job.retry_count < job.max_retries:
-                    delay = 2 ** job.retry_count  # Exponential backoff
-                    await asyncio.sleep(delay)
-                    await self.enqueue(job_id)
+                    job.error_message = "Processing stopped before the job could finish"
+                    job.claim_id = None
+                    job.lease_until = None
+                    return None
+                job.retry_count += 1
 
+            claim_id = uuid4()
+            job.status = "processing"
+            job.claim_id = claim_id
+            job.lease_until = now + timedelta(seconds=settings.pipeline_job_timeout_seconds + 30)
+            job.available_at = None
+            job.current_stage = "validate"
+            job.progress_percent = 0
+            job.stage_progress = 0
+            job.error_message = None
+            return Claim(
+                job.id,
+                claim_id,
+                job.document_id,
+                job.tenant_id,
+                job.document_version,
+                job.job_type,
+                job.retry_count,
+                job.max_retries,
+            )
 
-# Global job queue instance
-job_queue = JobQueue()
+    async def _run(self, claim: Claim) -> None:
+        work = asyncio.create_task(self._execute(claim))
+        watcher = asyncio.create_task(self._watch_claim(claim))
+        try:
+            done, _ = await asyncio.wait({work, watcher}, return_when=asyncio.FIRST_COMPLETED)
+            if work in done:
+                await work
+            else:
+                await watcher
+        except asyncio.CancelledError:
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+            try:
+                async with asyncio.timeout(5):
+                    await self._release(claim, status="queued")
+            except Exception:
+                logger.exception("Could not release job %s during shutdown", claim.job_id)
+            raise
+        except PermanentError as exc:
+            await self._release(claim, status="failed", error_message=str(exc))
+        except Exception:
+            logger.exception("Processing attempt failed for job %s", claim.job_id)
+            if claim.retry_count < claim.max_retries:
+                delay = min(
+                    settings.pipeline_max_delay_seconds,
+                    settings.pipeline_base_delay_seconds * 2**claim.retry_count,
+                )
+                await self._release(
+                    claim,
+                    status="retrying",
+                    retry_count=claim.retry_count + 1,
+                    available_at=datetime.now(UTC) + timedelta(seconds=delay),
+                    error_message="Processing attempt failed",
+                )
+            else:
+                await self._release(
+                    claim, status="failed", error_message="Document processing failed"
+                )
+        finally:
+            work.cancel()
+            watcher.cancel()
+            await asyncio.gather(work, watcher, return_exceptions=True)
+
+    async def _watch_claim(self, claim: Claim) -> None:
+        while True:
+            await asyncio.sleep(POLL_INTERVAL_SECONDS)
+            async with self._db_factory() as db:
+                active = await db.scalar(select(Job.id).where(*self._active_claim(claim)))
+            if active is None:
+                return
+
+    async def _execute(self, claim: Claim) -> None:
+        if (
+            claim.job_type != "document_processing"
+            or claim.document_id is None
+            or claim.document_version is None
+        ):
+            raise PermanentError("Document version is no longer available.")
+
+        async def progress(stage: str) -> None:
+            async with self._db_factory.begin() as db:
+                await db.execute(
+                    update(Job)
+                    .where(*self._active_claim(claim))
+                    .values(
+                        current_stage=stage,
+                        progress_percent=STAGE_PROGRESS[stage],
+                    )
+                )
+
+        start = monotonic()
+        async with self._db_factory() as db:
+            async with asyncio.timeout(settings.pipeline_job_timeout_seconds):
+                result = await PipelineExecutor(db).process_document(
+                    claim.document_id, claim.tenant_id, claim.document_version, progress
+                )
+            # Publish chunks and job completion together, provided this claim still owns the job.
+            completed = await db.scalar(
+                update(Job)
+                .where(*self._active_claim(claim))
+                .values(
+                    status="completed",
+                    current_stage="done",
+                    stage_progress=100,
+                    progress_percent=100,
+                    processing_time_ms=(monotonic() - start) * 1000,
+                    result_data=result,
+                    claim_id=None,
+                    lease_until=None,
+                )
+                .returning(Job.id)
+            )
+            if completed is not None:
+                await db.commit()
+
+    async def _release(self, claim: Claim, *, status: str, **values) -> None:
+        async with self._db_factory.begin() as db:
+            await db.execute(
+                update(Job)
+                .where(*self._active_claim(claim))
+                .values(status=status, claim_id=None, lease_until=None, **values)
+            )
+
+    @staticmethod
+    def _active_claim(claim: Claim) -> tuple:
+        return (
+            Job.id == claim.job_id,
+            Job.claim_id == claim.claim_id,
+            Job.status == "processing",
+            Job.lease_until > func.statement_timestamp(),
+        )

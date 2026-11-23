@@ -13,10 +13,12 @@ USAGE:
 import logging
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.pipeline.job_queue import job_queue
+from app.config import get_settings
+from app.core.exceptions import NotFoundError
+from app.models.document import Document
 from app.models.jobs import Job
 
 logger = logging.getLogger(__name__)
@@ -40,44 +42,57 @@ class PipelineService:
         Creates a job record and enqueues it for processing.
         Returns immediately — the actual processing happens async.
         """
-        # Check for existing pending job for this document
-        result = await self.db.execute(
-            select(Job).where(
+        existing_query = (
+            select(Job).join(Document, Document.id == Job.document_id).where(
                 Job.document_id == document_id,
+                Job.tenant_id == tenant_id,
+                Document.tenant_id == tenant_id,
+                Document.is_active.is_(True),
+                Job.document_version == Document.current_version,
                 Job.status.in_(["queued", "processing", "retrying"]),
-            )
+            ).order_by(Job.created_at).limit(1)
         )
-        existing = result.scalar_one_or_none()
-        
-        if existing:
-            logger.warning(
-                f"Document {document_id} already has a pending job: {existing.id}"
-            )
+        existing = await self.db.scalar(existing_query)
+        if existing is not None:
+            return existing
+
+        document = await self.db.scalar(
+            select(Document).where(
+                Document.id == document_id,
+                Document.tenant_id == tenant_id,
+                Document.is_active.is_(True),
+            ).with_for_update(of=Document)
+        )
+        if document is None:
+            raise NotFoundError(resource="Document", identifier=str(document_id))
+
+        # The document lock serializes requests creating jobs for this version.
+        existing = await self.db.scalar(existing_query)
+        if existing is not None:
+            await self.db.commit()
             return existing
         
         # Create new job
         job = Job(
             job_type="document_processing",
             document_id=document_id,
+            document_version=document.current_version,
             user_id=user_id,
             tenant_id=tenant_id,
             status="queued",
-            max_retries=3,
+            max_retries=get_settings().pipeline_max_retries,
         )
         self.db.add(job)
         await self.db.commit()
         await self.db.refresh(job)
         
-        # Enqueue for background processing
-        await job_queue.enqueue(job.id)
-        
         logger.info(f"Processing started for document {document_id}, job {job.id}")
         return job
     
-    async def get_job_status(self, job_id: UUID) -> dict | None:
+    async def get_job_status(self, job_id: UUID, tenant_id: UUID) -> dict | None:
         """Get the current status of a job."""
         result = await self.db.execute(
-            select(Job).where(Job.id == job_id)
+            select(Job).where(Job.id == job_id, Job.tenant_id == tenant_id)
         )
         job = result.scalar_one_or_none()
         
@@ -131,20 +146,19 @@ class PipelineService:
             for j in jobs
         ]
     
-    async def cancel_job(self, job_id: UUID, user_id: UUID) -> bool:
+    async def cancel_job(self, job_id: UUID, user_id: UUID, tenant_id: UUID) -> bool:
         """Cancel a queued or processing job."""
-        result = await self.db.execute(
-            select(Job).where(
+        cancelled = await self.db.scalar(
+            update(Job).where(
                 Job.id == job_id,
                 Job.user_id == user_id,
-            )
+                Job.tenant_id == tenant_id,
+                Job.status.in_(("queued", "processing", "retrying")),
+            ).values(status="cancelled", claim_id=None, lease_until=None, available_at=None)
+            .returning(Job.id)
         )
-        job = result.scalar_one_or_none()
-        
-        if not job or job.status in ("completed", "failed", "cancelled"):
+        if cancelled is None:
             return False
-        
-        job.status = "cancelled"
         await self.db.commit()
         
         logger.info(f"Job {job_id} cancelled by user {user_id}")

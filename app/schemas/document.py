@@ -8,7 +8,6 @@ SCHEMA CATEGORIES:
 - *InDB: Internal representation (never returned to client)
 """
 
-from app.core import storage
 from datetime import datetime
 from uuid import UUID
 

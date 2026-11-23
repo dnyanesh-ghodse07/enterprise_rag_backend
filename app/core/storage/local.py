@@ -11,14 +11,15 @@ DO NOT USE IN PRODUCTION — local disk is:
 PRODUCTION: Use S3Storage (or equivalent cloud storage)
 """
 
-import os
-import aiofiles
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import BinaryIO
 
-from app.core.storage.base import StorageBackend
+import aiofiles
+
 from app.config import get_settings
-
-settings = get_settings()
+from app.core.storage.base import StorageBackend
 
 
 class LocalStorage(StorageBackend):
@@ -41,7 +42,7 @@ class LocalStorage(StorageBackend):
             root_path: Base directory for file storage.
                       Defaults to settings.storage_local_path
         """
-        base_path = root_path or settings.storage_local_path
+        base_path = root_path or get_settings().storage_local_path
         self.root = Path(base_path).resolve()
         # Create root directory if it doesn't exist
         self.root.mkdir(parents=True, exist_ok=True)
@@ -59,12 +60,22 @@ class LocalStorage(StorageBackend):
         path = (self.root / key).resolve()
 
         # Security check: ensure path is under root
-        if not str(path).startswith(str(self.root)):
-            raise ValueError(f"Invalid storage key: path traversal detected in '{key}'")
+        if path == self.root or not path.is_relative_to(self.root):
+            raise ValueError("Invalid storage key")
 
         return path
 
-    async def save(self, key: str, content: bytes) -> str:
+    @asynccontextmanager
+    async def open_download(self, key: str) -> AsyncIterator[Path]:
+        try:
+            path = self._resolve_path(key)
+        except ValueError as exc:
+            raise FileNotFoundError(key) from exc
+        if not path.is_file():
+            raise FileNotFoundError(key)
+        yield path
+
+    async def save(self, key: str, content: bytes | BinaryIO) -> str:
         """
         Save file to local filesystem.
 
@@ -123,21 +134,13 @@ class LocalStorage(StorageBackend):
         path = self._resolve_path(key)
         return path.exists()
 
-    async def get_download_url(self, key: str, expires_in: int = 3600) -> str:
-        """
-        Generate a download URL for local storage.
-
-        For local dev, this returns an API path that serves the file.
-        In production (S3), this would return a presigned URL.
-
-        Note: expires_in is ignored for local storage.
-        """
-        # Return a path relative to the API that can serve the file
-        return f"/api/v1/documents/files/{key}"
-
     async def get_size(self, key: str) -> int:
         """Get file size from local filesystem."""
         path = self._resolve_path(key)
         if not path.exists():
             raise FileNotFoundError(f"File not found: {key}")
         return path.stat().st_size
+
+    async def check_ready(self) -> None:
+        if not self.root.is_dir():
+            raise FileNotFoundError("Local storage directory is unavailable")

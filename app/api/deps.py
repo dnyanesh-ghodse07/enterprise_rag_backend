@@ -34,14 +34,16 @@ DEPENDENCY CHAIN:
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session
 from app.core.security import decode_token
+from app.middleware.rate_limit import check_tenant_limit
+from app.models.refresh_token import RefreshToken
 from app.models.user import User, UserRole
 
 # HTTPBearer extracts the token from the 'Authorization: Bearer <token>' header
@@ -121,15 +123,30 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     
-    result = await db.execute(
-        select(User).where(User.id == user_id)
-    )
+    query = select(User).where(User.id == user_id)
+    session_claim = payload.get("session_id")
+    if session_claim is not None:
+        try:
+            session_id = UUID(session_claim)
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid session",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from exc
+        query = query.where(select(RefreshToken.id).where(
+            RefreshToken.user_id == User.id,
+            RefreshToken.session_id == session_id,
+            RefreshToken.is_revoked.is_(False),
+            RefreshToken.expires_at > func.now(),
+        ).exists())
+    result = await db.execute(query)
     user = result.scalar_one_or_none()
     
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found",
+            detail="User or session is no longer active",
             headers={"WWW-Authenticate": "Bearer"},
         )
     
@@ -201,3 +218,15 @@ def require_role(minimum_role: UserRole):
 CurrentUser = Annotated[User, Depends(get_current_user)]
 AdminUser = Annotated[User, Depends(require_role(UserRole.ADMIN))]
 EditorUser = Annotated[User, Depends(require_role(UserRole.EDITOR))]
+
+
+async def limit_user_work(request: Request, user: CurrentUser) -> None:
+    await check_tenant_limit(request, user.tenant_id)
+
+
+async def limit_editor_work(request: Request, user: EditorUser) -> None:
+    await check_tenant_limit(request, user.tenant_id)
+
+
+async def limit_upload(request: Request, user: EditorUser) -> None:
+    await check_tenant_limit(request, user.tenant_id, upload=True)

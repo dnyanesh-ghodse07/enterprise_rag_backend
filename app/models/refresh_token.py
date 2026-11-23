@@ -2,8 +2,8 @@
 Refresh token model for token rotation and revocation.
 
 WHY STORE REFRESH TOKENS IN THE DATABASE:
-- Access tokens are stateless (verified by signature alone)
-- Refresh tokens MUST be revocable (for logout, security)
+- Access tokens are tied to an active refresh-token session.
+- A session remains the same when its refresh token rotates.
 - Storing them allows:
   → Revoking specific sessions
   → Detecting token reuse (theft)
@@ -17,7 +17,7 @@ Same principle as password hashing.
 
 from datetime import datetime
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -45,6 +45,7 @@ class RefreshToken(BaseModel):
     4. Force user to re-login
     """
     __tablename__ = "refresh_tokens"
+    session_id: Mapped[UUID] = mapped_column(default=uuid4, nullable=False, index=True)
     
     # ─── Token ────────────────────────────────────────────────
     token_hash: Mapped[str] = mapped_column(

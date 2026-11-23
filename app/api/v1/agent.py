@@ -6,13 +6,14 @@ ENDPOINTS:
   GET  /api/v1/agent/tools  → List available tools
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, limit_user_work
 from app.core.agent.builtin_tools import create_tool_registry
 from app.core.database import get_session
+from app.middleware.rate_limit import check_daily_query_ip_limit
 from app.schemas.agent import AgentResponse, ToolInfoSchema, ToolParameterSchema
 from app.schemas.chat import ChatRequest
 from app.services.agent_service import AgentService
@@ -22,6 +23,7 @@ router = APIRouter()
 
 @router.post(
     "/ask",
+    dependencies=[Depends(limit_user_work)],
     response_model=AgentResponse,
     summary="Ask the Cognix Agent",
     description=(
@@ -41,6 +43,7 @@ router = APIRouter()
 )
 async def agent_ask(
     request: ChatRequest,
+    http_request: Request,
     user: CurrentUser = None,
     db: AsyncSession = Depends(get_session),
 ) -> AgentResponse | StreamingResponse:
@@ -61,6 +64,7 @@ async def agent_ask(
       data: {"type": "token", "content": "Based on..."}
       data: {"type": "done", "steps": 3, "tokens": 4500}
     """
+    await check_daily_query_ip_limit(http_request)
     service = AgentService(db)
     
     if request.stream:

@@ -1,7 +1,6 @@
 """Search result schemas for the vector store."""
 
 from dataclasses import dataclass, field
-from uuid import UUID
 
 
 @dataclass

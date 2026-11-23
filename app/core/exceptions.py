@@ -56,7 +56,7 @@ class CognixError(Exception):
 class AuthenticationError(CognixError):
     """User is not authenticated (no token, invalid token, expired token)."""
 
-    def __init(
+    def __init__(
         self,
         message: str = "Authentication required",
         details: dict[str, Any] | None = None,

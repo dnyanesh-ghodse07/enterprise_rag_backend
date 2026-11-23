@@ -23,7 +23,6 @@ COLLECTION STRUCTURE:
 
 import logging
 import time
-from uuid import UUID
 
 from qdrant_client import AsyncQdrantClient, models
 
@@ -48,8 +47,8 @@ class QdrantService:
     def __init__(self):
         """Initialize the Qdrant client."""
         self.client = AsyncQdrantClient(
-            host=settings.qdrant_host,
-            port=settings.qdrant_port,
+            url=settings.qdrant_endpoint,
+            port=None,
             api_key=settings.qdrant_api_key or None,
             timeout=30,
         )

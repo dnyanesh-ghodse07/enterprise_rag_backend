@@ -165,7 +165,7 @@ class TextExtractor(BaseExtractor):
             
             for i, row in enumerate(reader):
                 if i >= 10000:  # Safety limit
-                    rows.append(f"... (truncated at 10,000 rows)")
+                    rows.append("... (truncated at 10,000 rows)")
                     break
                 
                 # Convert row to natural language
@@ -190,7 +190,7 @@ class TextExtractor(BaseExtractor):
                 },
                 success=True,
             )
-        except Exception as e:
+        except Exception:
             # If CSV parsing fails, treat as plain text
             return self._extract_text_or_markdown(text, filename)
     

@@ -1,82 +1,137 @@
-"""
-Rate limiting middleware.
+"""Fixed-window rate limits for IP addresses and authenticated tenants."""
 
-PREVENTS:
-  - API abuse (too many requests per minute)
-  - Upload spam (too many documents per hour)
-  - Cost attacks (trigger expensive embeddings repeatedly)
-
-IMPLEMENTATION:
-  Uses a simple in-memory sliding window counter.
-  For production, use Redis-based rate limiting.
-
-ALGORITHM: Fixed Window Counter
-  Track requests per (user_id, minute).
-  If count > limit → return 429 Too Many Requests.
-"""
-
-import time
 import logging
-from collections import defaultdict
+from ipaddress import IPv6Address, ip_address
+from math import ceil
+from time import time
+from uuid import UUID
 
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
 from app.config import get_settings
+from app.core.rate_limit_store import PostgresRateLimitStore, RateLimitUnavailable
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
+DAILY_QUERY_IP_LIMIT = 10
+SECONDS_PER_DAY = 24 * 60 * 60
+
+
+class RateLimiter:
+    def __init__(self, store: PostgresRateLimitStore | None = None) -> None:
+        self.store = store
+        self._windows: dict[str, tuple[int, dict[str, int]]] = {}
+
+    async def consume(self, bucket: str, identity: str, limit: int, seconds: int) -> int | None:
+        if self.store is not None:
+            count, retry_after = await self.store.increment(bucket, identity, seconds)
+        else:
+            now = time()
+            window = int(now // seconds)
+            retry_after = ceil((window + 1) * seconds - now)
+            previous, counters = self._windows.get(bucket, (window, {}))
+            if previous != window:
+                counters = {}
+            count = counters.get(identity, 0) + 1
+            counters[identity] = count
+            self._windows[bucket] = (window, counters)
+
+        if count == limit + 1:
+            logger.warning("Rate limit exceeded for %s", identity)
+        return retry_after if count > limit else None
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """
-    Rate limiting middleware using fixed window counters.
-    
-    Limits:
-    - General API: 60 requests per minute per IP
-    - Uploads: 20 uploads per hour per user
-    """
-    
-    def __init__(self, app):
-        super().__init__(app)
-        # {(identifier, window_key): count}
-        self._counters: dict[tuple[str, str], int] = defaultdict(int)
-        self._windows: dict[tuple[str, str], float] = {}
-    
     async def dispatch(self, request: Request, call_next) -> Response:
-        # Skip rate limiting for health checks
-        if request.url.path.startswith("/api/v1/health"):
+        health_path = f"{settings.api_prefix}/health"
+        path = request.url.path
+        if path == health_path or path.startswith(f"{health_path}/"):
             return await call_next(request)
-        
-        # Get client identifier (IP or user token)
-        client_id = request.client.host if request.client else "unknown"
-        
-        # Check general rate limit
-        window_key = f"general:{int(time.time() // 60)}"  # 1-minute window
-        counter_key = (client_id, window_key)
-        
-        self._counters[counter_key] += 1
-        
-        if self._counters[counter_key] > settings.rate_limit_requests_per_minute:
-            logger.warning(f"Rate limit exceeded for {client_id}")
-            return JSONResponse(
-                status_code=429,
-                content={
-                    "detail": "Rate limit exceeded. Please slow down.",
-                    "retry_after_seconds": 60,
-                },
-                headers={"Retry-After": "60"},
+
+        client_ip = request.client.host if request.client else "unknown"
+        limiter: RateLimiter = request.app.state.rate_limiter
+        try:
+            retry_after = await limiter.consume(
+                "ip", client_ip, settings.rate_limit_requests_per_minute, 60
             )
-        
-        # Clean old counters periodically
-        current_minute = int(time.time() // 60)
-        stale_keys = [
-            k for k in self._counters
-            if not k[1].endswith(str(current_minute))
-            and not k[1].endswith(str(current_minute - 1))
-        ]
-        for k in stale_keys:
-            del self._counters[k]
-        
-        return await call_next(request)
+        except RateLimitUnavailable:
+            logger.exception("Shared rate limiter unavailable")
+            return JSONResponse(status_code=503, content={"detail": "Rate limiter unavailable"})
+        if retry_after is None:
+            return await call_next(request)
+
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": "Rate limit exceeded. Please slow down.",
+                "retry_after_seconds": retry_after,
+            },
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+async def check_tenant_limit(request: Request, tenant_id: UUID, *, upload: bool = False) -> None:
+    bucket, limit, window = (
+        ("upload", settings.rate_limit_uploads_per_hour, 3600)
+        if upload
+        else ("work", settings.rate_limit_ai_requests_per_minute, 60)
+    )
+    await _enforce_limit(
+        request,
+        bucket,
+        str(tenant_id),
+        limit,
+        window,
+        detail="Tenant rate limit exceeded. Please slow down.",
+    )
+
+
+async def check_daily_query_ip_limit(request: Request) -> None:
+    if not settings.daily_query_ip_limit_enabled:
+        return
+
+    client_ip = "unknown"
+    if request.client is not None:
+        try:
+            address = ip_address(request.client.host)
+        except ValueError:
+            # Use a single budget when the ASGI server cannot supply a client IP.
+            pass
+        else:
+            if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
+                address = address.ipv4_mapped
+            client_ip = str(address)
+
+    await _enforce_limit(
+        request,
+        "daily-query-ip",
+        client_ip,
+        DAILY_QUERY_IP_LIMIT,
+        SECONDS_PER_DAY,
+        detail=f"Daily limit of {DAILY_QUERY_IP_LIMIT} queries reached.",
+    )
+
+
+async def _enforce_limit(
+    request: Request,
+    bucket: str,
+    identity: str,
+    limit: int,
+    window: int,
+    *,
+    detail: str,
+) -> None:
+    limiter: RateLimiter = request.app.state.rate_limiter
+    try:
+        retry_after = await limiter.consume(bucket, identity, limit, window)
+    except RateLimitUnavailable as exc:
+        logger.exception("Shared rate limiter unavailable")
+        raise HTTPException(status_code=503, detail="Rate limiter unavailable") from exc
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=detail,
+            headers={"Retry-After": str(retry_after)},
+        )

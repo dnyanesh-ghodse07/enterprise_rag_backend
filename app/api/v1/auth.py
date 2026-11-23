@@ -171,8 +171,8 @@ async def refresh_token(
 @router.post(
     "/logout",
     response_model=MessageResponse,
-    summary="Logout (revoke refresh token)",
-    description="Revokes the refresh token. The access token remains valid until expiration.",
+    summary="Log out of the current session",
+    description="Revokes the token session presented by the client.",
     responses={
         200: {"description": "Logged out successfully"},
     },
@@ -181,18 +181,12 @@ async def logout(
     data: TokenRefresh,
     db: AsyncSession = Depends(get_session),
 ) -> MessageResponse:
-    """
-    Revoke a refresh token.
-    
-    NOTE: The access token is still valid until it expires (30 min).
-    For immediate access revocation, we'd need a token blacklist
-    in Redis (covered in Day 14).
-    """
+    """Revoke the session attached to the supplied refresh token."""
     service = AuthService(db)
     await service.logout(data.refresh_token)
     return MessageResponse(
         message="Successfully logged out",
-        detail="Refresh token has been revoked. Access token will expire shortly.",
+        detail="Session revoked.",
     )
 
 

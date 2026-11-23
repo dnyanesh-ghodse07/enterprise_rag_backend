@@ -10,10 +10,10 @@ ENDPOINTS:
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, EditorUser, limit_editor_work
 from app.core.database import get_session
 from app.services.pipeline_service import PipelineService
 
@@ -22,13 +22,14 @@ router = APIRouter()
 
 @router.post(
     "/process/{document_id}",
+    dependencies=[Depends(limit_editor_work)],
     status_code=202,
     summary="Start document processing",
     description="Queue a document for background processing (extract → chunk → embed → index).",
 )
 async def start_processing(
     document_id: UUID,
-    user: CurrentUser = None,
+    user: EditorUser,
     db: AsyncSession = Depends(get_session),
 ) -> dict:
     """Start processing a document. Returns immediately with job ID."""
@@ -54,12 +55,12 @@ async def start_processing(
 )
 async def get_job_status(
     job_id: UUID,
-    user: CurrentUser = None,
+    user: CurrentUser,
     db: AsyncSession = Depends(get_session),
 ) -> dict:
     """Get detailed status of a processing job."""
     service = PipelineService(db)
-    status = await service.get_job_status(job_id)
+    status = await service.get_job_status(job_id, user.tenant_id)
     
     if not status:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -72,10 +73,10 @@ async def get_job_status(
     summary="List jobs",
 )
 async def list_jobs(
+    user: CurrentUser,
     status: str | None = None,
-    limit: int = 20,
-    offset: int = 0,
-    user: CurrentUser = None,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_session),
 ) -> list[dict]:
     """List processing jobs for the current tenant."""
@@ -94,12 +95,12 @@ async def list_jobs(
 )
 async def cancel_job(
     job_id: UUID,
-    user: CurrentUser = None,
+    user: CurrentUser,
     db: AsyncSession = Depends(get_session),
 ) -> dict:
     """Cancel a queued or processing job."""
     service = PipelineService(db)
-    success = await service.cancel_job(job_id, user.id)
+    success = await service.cancel_job(job_id, user.id, user.tenant_id)
     
     if not success:
         raise HTTPException(

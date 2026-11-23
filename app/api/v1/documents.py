@@ -12,6 +12,11 @@ ENDPOINTS:
   GET    /api/v1/documents/{id}/download   → Get download URL
 """
 
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import (
@@ -24,12 +29,14 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, EditorUser
+from app.api.deps import CurrentUser, EditorUser, limit_editor_work, limit_upload
+from app.config import get_settings
 from app.core.database import get_session
-from app.core.storage.factory import get_storage
+from app.core.storage import get_storage
+from app.middleware.upload_limit import DETAIL as UPLOAD_SIZE_ERROR
 from app.models.document import DocumentStatus
 from app.schemas.auth import MessageResponse
 from app.schemas.document import (
@@ -46,8 +53,20 @@ from app.services.processing_service import ProcessingService
 
 router = APIRouter()
 
+
+async def read_upload(file: UploadFile) -> bytes:
+    limit = get_settings().max_upload_size_bytes
+    if file.size is not None and file.size > limit:
+        raise HTTPException(status_code=413, detail=UPLOAD_SIZE_ERROR)
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(status_code=413, detail=UPLOAD_SIZE_ERROR)
+    return content
+
+
 @router.post(
     "/upload",
+    dependencies=[Depends(limit_upload)],
     response_model=DocumentUploadResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Upload a new document",
@@ -76,7 +95,7 @@ async def upload_document(
     MAX SIZE: 50MB (configurable)
     """
     # Read file content
-    content = await file.read()
+    content = await read_upload(file)
 
     service = DocumentService(db)
     return await service.upload_document(
@@ -180,6 +199,7 @@ async def delete_document(
 
 @router.post(
     "/{document_id}/versions",
+    dependencies=[Depends(limit_upload)],
     response_model=DocumentVersionResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Upload a new version",
@@ -192,7 +212,7 @@ async def upload_new_version(
     db: AsyncSession = Depends(get_session),
 ) -> DocumentVersionResponse:
     """Upload a new version of an existing document."""
-    content = await file.read()
+    content = await read_upload(file)
 
     service = DocumentService(db)
     return await service.upload_new_version(
@@ -218,26 +238,40 @@ async def list_versions(
     service = DocumentService(db)
     return await service.get_versions(document_id, user.tenant_id)
 
+
+async def _download_resources() -> AsyncIterator[AsyncExitStack]:
+    async with AsyncExitStack() as resources:
+        yield resources
+
+
 @router.get(
     "/files/{file_key:path}",
     summary="Download a stored file",
-    description="Serves the actual file from the configured local or cloud storage backend.",
+    description="Streams an authorized document version from its configured storage backend.",
+    response_model=None,
 )
 async def serve_document_file(
     file_key: str,
-    user: CurrentUser = None,
-):
-    """Serve a stored document file from the active storage backend."""
+    user: CurrentUser,
+    resources: Annotated[AsyncExitStack, Depends(_download_resources)],
+    db: AsyncSession = Depends(get_session),
+) -> FileResponse | StreamingResponse:
     storage = get_storage()
-    file_path = storage._resolve_path(file_key)
+    await DocumentService(db, storage).authorize_file_download(file_key, user.tenant_id)
 
-    if not file_path.exists() or not file_path.is_file():
-        raise HTTPException(status_code=404, detail="File not found")
+    try:
+        download = await resources.enter_async_context(storage.open_download(file_key))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="File not found") from exc
 
-    return FileResponse(
-        path=file_path,
-        filename=file_path.name,
+    if isinstance(download, Path):
+        return FileResponse(download, filename=download.name, media_type="application/octet-stream")
+
+    filename = quote(file_key.rsplit("/", 1)[-1], safe="")
+    return StreamingResponse(
+        download,
         media_type="application/octet-stream",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
     )
 
 @router.get(
@@ -251,7 +285,7 @@ async def get_download_url(
     user: CurrentUser = None,
     db: AsyncSession = Depends(get_session),
 ) -> DocumentDownloadResponse:
-    """Generate a temporary download URL for a document."""
+    """Return the authenticated download URL for a document version."""
     service = DocumentService(db)
     return await service.get_download_url(
         document_id,
@@ -261,6 +295,7 @@ async def get_download_url(
 
 @router.post(
     "/{document_id}/process",
+    dependencies=[Depends(limit_editor_work)],
     summary="Process a document (extract text and chunk)",
     description="Triggers text extraction and chunking for a document.",
     status_code=status.HTTP_202_ACCEPTED,

@@ -14,7 +14,7 @@ import logging
 from uuid import UUID
 
 import tiktoken
-from sqlalchemy import select, delete, func
+from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 

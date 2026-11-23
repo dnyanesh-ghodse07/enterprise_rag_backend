@@ -1,0 +1,57 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    env:
+      APP_ENV: testing
+      TEST_DATABASE_URL: postgresql+asyncpg://cognix:cognix_test@127.0.0.1:5432/cognix_test
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cognix
+          POSTGRES_PASSWORD: cognix_test
+          POSTGRES_DB: cognix_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cognix -d cognix_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Install uv
+        run: python -m pip install uv==0.10.10
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Check Python for undefined and unused names
+        run: uv run --locked ruff check --select F app tests alembic
+
+      - name: Verify migrations on a clean database
+        env:
+          DATABASE_URL: postgresql+asyncpg://cognix:cognix_test@127.0.0.1:5432/cognix_test
+        run: uv run --locked alembic upgrade head
+
+      - name: Run tests
+        run: uv run --locked pytest -m "not evaluation" --cov=app --cov-report=term --cov-report=xml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: coverage.xml

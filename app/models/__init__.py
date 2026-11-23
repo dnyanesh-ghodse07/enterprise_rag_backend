@@ -8,6 +8,7 @@ from app.models.document_version import DocumentVersion
 from app.models.document_chunk import DocumentChunk
 from app.models.conversation import Conversation, Message
 from app.models.jobs import Job
+from app.models.rate_limit import rate_limit_counters
 # Backward-compatible alias for code paths still importing UserRoles
 UserRoles = UserRole
 
@@ -27,5 +28,6 @@ __all__ = [
     "DocumentChunk",
     "Conversation",
     "Message",
-    "Job"
+    "Job",
+    "rate_limit_counters",
 ]

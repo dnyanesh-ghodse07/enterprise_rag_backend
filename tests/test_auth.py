@@ -107,14 +107,16 @@ async def test_register_rejects_duplicate_email() -> None:
 
 @pytest.mark.asyncio
 async def test_refresh_token_rotates_and_returns_new_tokens() -> None:
+    tenant = Tenant(id=uuid4(), is_active=True)
     user = User(
         id=uuid4(),
         email="charlie@acme.com",
         full_name="Charlie Brown",
         hashed_password=hash_password("StrongPass123"),
-        tenant_id=uuid4(),
+        tenant_id=tenant.id,
         role=UserRole.ADMIN,
         is_active=True,
+        tenant=tenant,
     )
     old_token = create_refresh_token(user.id)
     stored_token = RefreshToken(
@@ -128,8 +130,8 @@ async def test_refresh_token_rotates_and_returns_new_tokens() -> None:
     db = MagicMock()
     db.execute = AsyncMock(
         side_effect=[
-            MagicMock(scalar_one_or_none=lambda: stored_token),
             MagicMock(scalar_one_or_none=lambda: user),
+            MagicMock(scalar_one_or_none=lambda: stored_token),
         ]
     )
     db.flush = AsyncMock()
@@ -148,14 +150,16 @@ async def test_refresh_token_rotates_and_returns_new_tokens() -> None:
 async def test_refresh_token_reuse_revokes_all_sessions() -> None:
     user_id = uuid4()
     token = create_refresh_token(user_id)
+    user = User(id=user_id, is_active=True, tenant=Tenant(is_active=True))
+    rotated = RefreshToken(is_revoked=True, replaced_by_id=uuid4())
+    active = RefreshToken(is_revoked=False)
 
     db = MagicMock()
-    # First query: search for token in db -> returns None (reuse / theft detected)
-    # Second query in _revoke_all_tokens_for_user -> returns tokens to revoke
     db.execute = AsyncMock(
         side_effect=[
-            MagicMock(scalar_one_or_none=lambda: None),
-            MagicMock(scalars=lambda: MagicMock(all=lambda: [])),
+            MagicMock(scalar_one_or_none=lambda: user),
+            MagicMock(scalar_one_or_none=lambda: rotated),
+            MagicMock(scalars=lambda: MagicMock(all=lambda: [active])),
         ]
     )
     db.commit = AsyncMock()
@@ -163,6 +167,7 @@ async def test_refresh_token_reuse_revokes_all_sessions() -> None:
     with pytest.raises(AuthenticationError, match="Token reuse detected"):
         await AuthService(db).refresh_token(token, ip_address="127.0.0.1")
 
+    assert active.is_revoked
     db.commit.assert_awaited_once()
 
 
@@ -172,6 +177,7 @@ async def test_logout_revokes_refresh_token() -> None:
     stored_token = RefreshToken(
         id=uuid4(),
         user_id=uuid4(),
+        session_id=uuid4(),
         token_hash=hash_token(token),
         expires_at=datetime.now(timezone.utc) + timedelta(days=1),
         is_revoked=False,
@@ -185,8 +191,9 @@ async def test_logout_revokes_refresh_token() -> None:
 
     await AuthService(db).logout(token)
 
-    assert stored_token.is_revoked is True
-    assert stored_token.revoked_at is not None
+    updated = db.execute.await_args.args[0].compile().params
+    assert updated["is_revoked"] is True
+    assert updated["session_id_1"] == stored_token.session_id
     db.commit.assert_awaited_once()
 
 
@@ -214,9 +221,10 @@ async def test_change_password_updates_hash_and_revokes_tokens() -> None:
         return_value=MagicMock(scalars=lambda: MagicMock(all=lambda: []))
     )
     db.commit = AsyncMock()
+    db.refresh = AsyncMock()
 
     await AuthService(db).change_password(user, "OldPass123", "NewPass456")
 
     assert user.hashed_password != hash_password("OldPass123")
     assert user.hashed_password != ""
-    assert db.commit.await_count == 2
+    db.commit.assert_awaited_once()
