@@ -41,6 +41,7 @@ class Settings(BaseSettings):
         "http://localhost:3000",  # Next.js dev server
         "http://localhost:5173",
         "http://localhost:8000",  # FastAPI docs
+        'https://enterprise-rag-ui.vercel.app'
     ]
 
     # ─── Database ──────────────────────────────────────────────────
