@@ -30,6 +30,22 @@ For integration testing, the default is the local Compose database. Set `TEST_DA
 
 The local Qdrant container now uses 1.19 and the volume `cognix-qdrant-v1-19-data`. If you previously used the 1.12 container, its vectors remain in `cognix-qdrant-data`. Reindex the documents or follow Qdrant's supported upgrade path to move the vectors. [Qdrant version compatibility](https://qdrant.tech/documentation/faq/qdrant-fundamentals/#do-you-guarantee-compatibility-across-versions)
 
+## API errors
+
+Failed requests return the appropriate HTTP status and a JSON body with a stable `error.code`, a user-facing `error.message`, and an `error.details` object.
+
+```json
+{
+  "error": {
+    "code": "RATE_LIMIT_EXCEEDED",
+    "message": "Rate limit exceeded. Wait before retrying.",
+    "details": {"retry_after_seconds": 10}
+  }
+}
+```
+
+Use `error.code` for client logic and `error.message` for display. Request schema validation lists issues in `error.details.fields`, each with a `location`, `code`, and `message`. A rate-limit response also includes the `Retry-After` header. Chat and agent streams that fail after their HTTP headers are sent end with a `type: "error"` event containing the same `error` object.
+
 ## Environment configuration
 
 | Process `APP_ENV` | Source | Defaults |

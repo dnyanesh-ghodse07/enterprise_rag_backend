@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, EditorUser, limit_editor_work
 from app.core.database import get_session
+from app.core.exceptions import NotFoundError
 from app.services.pipeline_service import PipelineService
 
 router = APIRouter()
@@ -63,7 +64,7 @@ async def get_job_status(
     status = await service.get_job_status(job_id, user.tenant_id)
     
     if not status:
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise NotFoundError("Job", job_id)
     
     return status
 

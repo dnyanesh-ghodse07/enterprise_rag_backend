@@ -40,6 +40,8 @@ async def test_upload_budget_stops_fixed_and_streamed_bodies(monkeypatch):
             content=chunks(),
         )
         assert streamed.status_code == 413
+        assert streamed.json() == length_rejected.json()
+        assert streamed.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
 
 
 async def test_auth_validation_does_not_echo_credentials():
@@ -56,3 +58,6 @@ async def test_auth_validation_does_not_echo_credentials():
         )
     assert response.status_code == 422
     assert "example" not in response.text
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert error["details"]["fields"][0]["location"] == ["body", "password"]

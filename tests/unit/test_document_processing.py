@@ -1,6 +1,9 @@
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
+
+from app.core.exceptions import ValidationError
 from app.core.storage.local import LocalStorage
 from app.models.document import Document
 from app.services.embedding_service import ChunkEmbeddingService
@@ -20,11 +23,7 @@ async def test_process_and_embed_reports_missing_source_file(monkeypatch, tmp_pa
     db = AsyncMock()
     db.scalar.return_value = document
 
-    result = await ChunkEmbeddingService(db).embed_and_process(document.id, document.tenant_id)
-
-    assert result == {
-        "success": False,
-        "error": "The source file is missing from storage. Restore it or upload a new version.",
-    }
+    with pytest.raises(ValidationError, match="Restore it or upload a new version"):
+        await ChunkEmbeddingService(db).embed_and_process(document.id, document.tenant_id)
     db.rollback.assert_awaited_once()
     db.commit.assert_not_awaited()

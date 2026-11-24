@@ -22,6 +22,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.embeddings import EmbeddingService
+from app.core.exceptions import ExternalServiceError
 from app.core.vector_store import QdrantService, SearchResult, SearchResults
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
@@ -73,14 +74,8 @@ class SearchService:
         embedder = EmbeddingService()
         try:
             query_vector = await embedder.embed_query(query)
-        except Exception as e:
-            logger.error(f"Query embedding failed: {e}")
-            return SearchResults(
-                results=[],
-                query=query,
-                total_found=0,
-                search_time_ms=0,
-            )
+        except Exception as exc:
+            raise ExternalServiceError("search embeddings", "Could not run semantic search") from exc
         finally:
             await embedder.client.close()
         
@@ -264,9 +259,11 @@ class SearchService:
         # Run both searches
         fetch_limit = limit * 2  # Fetch more to have enough after fusion
         
-        semantic_results = await self.semantic_search(
-            query, tenant_id, limit=fetch_limit,
-        )
+        try:
+            semantic_results = await self.semantic_search(query, tenant_id, limit=fetch_limit)
+        except ExternalServiceError:
+            logger.warning("Semantic search unavailable, using keyword search", exc_info=True)
+            return await self.keyword_search(query, tenant_id, limit=limit)
         keyword_results = await self.keyword_search(
             query, tenant_id, limit=fetch_limit,
         )

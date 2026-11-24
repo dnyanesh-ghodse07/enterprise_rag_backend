@@ -1,7 +1,6 @@
 """Extract and persist chunks for a locked, tenant-owned document."""
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
@@ -9,6 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.core.exceptions import NotFoundError, ValidationError
 from app.core.pipeline.retry import PermanentError
 from app.core.processing.chunker import ChunkingEngine
 from app.core.processing.extractors import get_extractor
@@ -16,7 +16,6 @@ from app.core.storage import get_storage
 from app.models.document import Document, DocumentStatus
 from app.models.document_chunk import DocumentChunk
 
-logger = logging.getLogger(__name__)
 Progress = Callable[[str], Awaitable[None]]
 
 
@@ -42,18 +41,17 @@ class ProcessingPipeline:
     async def process(self, document_id: UUID, tenant_id: UUID) -> dict:
         document = await lock_active_document(self.db, document_id, tenant_id)
         if document is None:
-            return {"success": False, "error": "Document not found"}
+            raise NotFoundError("Document", document_id)
 
         try:
             result = await self.extract_chunks(document)
         except PermanentError as exc:
             document.status = DocumentStatus.ERROR
             await self.db.commit()
-            return {"success": False, "error": str(exc)}
+            raise ValidationError(str(exc)) from exc
         except Exception:
             await self.db.rollback()
-            logger.exception("Failed to process document %s", document_id)
-            return {"success": False, "error": "Document processing failed"}
+            raise
 
         await self.db.commit()
         return result

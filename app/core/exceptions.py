@@ -74,7 +74,7 @@ class AuthorizationError(CognixError):
 
     def __init__(
         self,
-        message: str = "Insufficient persmission",
+        message: str = "You do not have permission to perform this action.",
         details: dict[str, Any] | None = None,
     ):
         super().__init__(
@@ -135,8 +135,9 @@ class ExternalServiceError(CognixError):
     def __init__(
         self, service: str, message: str = "", details: dict[str, Any] | None = None
     ):
+        explanation = message.rstrip(".") or f"The {service} is unavailable"
         super().__init__(
-            message=f"External service '{service}' error: {message}",
+            message=f"{explanation}. Please try again later.",
             code="EXTERNAL_SERVICE_ERROR",
             status_code=502,
             details=details,

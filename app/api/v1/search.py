@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, EditorUser, limit_editor_work, limit_user_work
 from app.core.database import get_session
+from app.core.exceptions import ExternalServiceError
 from app.core.vector_store import QdrantService
 from app.middleware.rate_limit import check_daily_query_ip_limit
 from app.schemas.search import (
@@ -186,5 +187,9 @@ async def get_search_stats(
     try:
         info = await qdrant.get_collection_info()
         return {"status": "connected", **info}
-    except Exception as e:
-        return {"status": "error", "error": str(e)}
+    except Exception as exc:
+        raise ExternalServiceError(
+            "vector database", "Could not retrieve search statistics."
+        ) from exc
+    finally:
+        await qdrant.client.close()

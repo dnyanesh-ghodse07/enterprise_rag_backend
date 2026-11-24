@@ -138,7 +138,7 @@ class DOCXExtractor(BaseExtractor):
             return ExtractionResult(
                 text="",
                 success=False,
-                error=f"DOCX extraction failed: {str(e)}",
+                error="Could not read the DOCX file. Check that it opens and upload a new version.",
             )
     
     def _heading_level(self, style_name: str) -> int:
