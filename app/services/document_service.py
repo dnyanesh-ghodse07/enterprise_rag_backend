@@ -588,7 +588,7 @@ class DocumentService:
             )
 
         # Get the right version's storage key
-        if version:
+        if version is not None:
             ver_result = await self.db.execute(
                 select(DocumentVersion).where(
                     DocumentVersion.document_id == document_id,
@@ -603,18 +603,23 @@ class DocumentService:
                     details={document_id: str(document_id), tenant_id: str(tenant_id)},
                 )
             storage_key = ver.storage_key
+            filename = storage_key.rsplit("/", 1)[-1]
             file_size = ver.file_size
             mime_type = ver.mime_type
         else:
             storage_key = doc.storage_key
+            filename = doc.filename
             file_size = doc.file_size
             mime_type = doc.mime_type
+
+        if not await self.storage.exists(storage_key):
+            raise NotFoundError(resource="File", identifier="requested version")
 
         download_url = f"{get_settings().api_prefix}/documents/files/{quote(storage_key, safe='/')}"
 
         return DocumentDownloadResponse(
             download_url=download_url,
-            filename=doc.filename,
+            filename=filename,
             mime_type=mime_type,
             file_size=file_size,
             expires_in=3600,

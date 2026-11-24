@@ -131,8 +131,10 @@ class LocalStorage(StorageBackend):
 
     async def exists(self, key: str) -> bool:
         """Check if a file exists in local storage."""
-        path = self._resolve_path(key)
-        return path.exists()
+        try:
+            return self._resolve_path(key).is_file()
+        except ValueError:
+            return False
 
     async def get_size(self, key: str) -> int:
         """Get file size from local filesystem."""

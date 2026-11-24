@@ -38,6 +38,11 @@ def document_storage(request, tmp_path):
                 "ContentType": "application/octet-stream",
             })
         stub.add_response(
+            "head_object",
+            {"ContentLength": 5},
+            {"Bucket": "documents", "Key": "owned.txt"},
+        )
+        stub.add_response(
             "get_object",
             {"Body": StreamingBody(data, 5)},
             {"Bucket": "documents", "Key": "owned.txt"},

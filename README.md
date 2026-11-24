@@ -40,6 +40,8 @@ The local Qdrant container now uses 1.19 and the volume `cognix-qdrant-v1-19-dat
 
 Use `.env` as your local override file. Use `.env.local` when you need a second, higher-priority local override. Use `.env.example` to share setting names and safe examples. Git ignores secret dotenv files and the Docker build only includes the files it needs.
 
+If the local API and a deployment share a Neon database, configure both to use the same document bucket with `STORAGE_BACKEND=s3`. The database holds document metadata and object keys. The configured storage backend holds the file bytes.
+
 `APP_ENV` selects the environment from the process, with legacy process `ENVIRONMENT` as a fallback. If you customized `DEBUG`, move that value to `COGNIX_DEBUG`. Use `QDRANT_URL` for a full local or managed endpoint. Existing `QDRANT_CLUSTER` and `CLUSTER` values are accepted. `ALLOWED_ORIGINS` is a JSON array, for example `["https://app.example.com"]`. CORS origins are empty by default in deployed environments.
 
 ## Deploying
@@ -76,7 +78,9 @@ FastAPI Cloud builds Cognix on Python 3.14, as pinned in `pyproject.toml`. This 
 6. In **Scaling**, set the minimum to one replica for document ingestion to continue while the API is idle. FastAPI Cloud requires Pro to configure an always-on replica. Jobs persist in Neon and resume after a worker returns if the app scales to zero. [FastAPI Cloud autoscaling](https://fastapicloud.com/docs/advanced-features/autoscaling/)
 7. Check `https://<your-api-domain>/api/v1/health/ready` for PostgreSQL, the rate-limit table, Qdrant, and Neon Object Storage. From the frontend, upload a small document, download it, and confirm ingestion reaches a completed state. This checks storage write permissions and the worker in addition to readiness.
 
-When moving an existing installation, copy the uploaded files to the Neon bucket with the same object keys in `Document` and `DocumentVersion` before switching storage. Restore the existing PostgreSQL records and move or rebuild their Qdrant vectors when preserving existing documents and search.
+The API logs the selected document storage backend at startup. FastAPI Cloud defaults to `s3` when `STORAGE_BACKEND` is omitted. An explicit `STORAGE_BACKEND=local` uses the running container's filesystem. Set `STORAGE_BACKEND=s3` and redeploy to switch to Neon Object Storage. [Cloud environment variables](https://fastapicloud.com/docs/builds-and-deployments/environment-variables/)
+
+When switching an existing installation to object storage, copy the original files to the bucket with the same object keys in `Document` and `DocumentVersion` to preserve version history. If a file is missing from storage but you have the original, you can upload it as a new version of the existing document and process it again. If you are also moving PostgreSQL or Qdrant, restore the existing database records and move or rebuild their vectors.
 
 ### Docker
 

@@ -90,7 +90,9 @@ class Settings(BaseSettings):
     qdrant_https: bool | None = None
 
     # storage settings
-    storage_backend: str = "local"
+    storage_backend: str = Field(
+        default_factory=lambda: "s3" if os.getenv("FASTAPICLOUD_DEPLOYMENT_ID") else "local"
+    )
     storage_local_path: str = str((BACKEND_DIR / "uploads").resolve())
 
     # S3-compatible storage. Neon exposes its connection settings as AWS_* variables.
