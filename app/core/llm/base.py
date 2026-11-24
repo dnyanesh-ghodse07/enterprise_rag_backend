@@ -19,8 +19,8 @@ This is the STRATEGY PATTERN (same pattern as file storage in Day 3):
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import AsyncIterator
 
 
 @dataclass
@@ -98,7 +98,7 @@ class BaseLLMClient(ABC):
         ...
     
     @abstractmethod
-    async def stream(
+    def stream(
         self,
         messages: list[LLMMessage],
         temperature: float = 0.1,

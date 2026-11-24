@@ -26,6 +26,7 @@ from typing import Sequence
 from openai import AsyncOpenAI
 
 from app.config import get_settings
+from app.core.observability import trace_openai_call
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -62,10 +63,9 @@ class EmbeddingService:
             raise ValueError("Cannot embed empty text")
         
         try:
-            response = await self.client.embeddings.create(
-                model=self.model,
-                input=text,
-                dimensions=self.dimensions,
+            response = await trace_openai_call(
+                "openai.embeddings", "EMBEDDING", self.model,
+                self.client.embeddings.create(model=self.model, input=text, dimensions=self.dimensions),
             )
             return response.data[0].embedding
         except Exception as e:
@@ -110,10 +110,11 @@ class EmbeddingService:
             batch = valid_texts[batch_start:batch_end]
             
             try:
-                response = await self.client.embeddings.create(
-                    model=self.model,
-                    input=batch,
-                    dimensions=self.dimensions,
+                response = await trace_openai_call(
+                    "openai.embeddings", "EMBEDDING", self.model,
+                    self.client.embeddings.create(
+                        model=self.model, input=batch, dimensions=self.dimensions
+                    ),
                 )
                 
                 # Map batch results back to original indices

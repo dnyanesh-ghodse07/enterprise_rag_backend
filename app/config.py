@@ -3,9 +3,10 @@ from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from ssl import SSLContext, create_default_context
+from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 
@@ -68,6 +69,15 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 1500
     llm_temperature: float = 0.5  # Low = more deterministic
     llm_top_p: float = 1.0
+
+    # ─── AI observability ───────────────────────────────────────
+    ai_usage_log_enabled: bool = True
+    arize_enabled: bool = False
+    arize_space_id: str = ""
+    arize_api_key: SecretStr = SecretStr("")
+    arize_project_name: str = ""
+    arize_region: Literal["us", "eu", "ca"] = "us"
+    arize_sample_rate: float = Field(default=0.1, ge=0, le=1)
 
     # ---- Token budgeting ----
     max_context_tokens: int = 4000

@@ -18,10 +18,12 @@ import logging
 import time
 from uuid import UUID
 
+from opentelemetry.trace import StatusCode
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.embeddings import EmbeddingService
+from app.core.observability import ai_span
 from app.core.vector_store import QdrantService, SearchResult, SearchResults
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
@@ -112,13 +114,16 @@ class SearchService:
     ) -> SearchResults:
         qdrant = QdrantService()
         try:
-            results = await qdrant.search(
-                query_vector=query_vector,
-                tenant_id=str(tenant_id),
-                limit=min(limit * 5, 500),
-                score_threshold=score_threshold,
-                document_ids=[str(document_id) for document_id in document_ids] if document_ids else None,
-            )
+            with ai_span("cognix.qdrant.search", "RETRIEVER") as span:
+                results = await qdrant.search(
+                    query_vector=query_vector,
+                    tenant_id=str(tenant_id),
+                    limit=min(limit * 5, 500),
+                    score_threshold=score_threshold,
+                    document_ids=[str(doc_id) for doc_id in document_ids] if document_ids else None,
+                )
+                span.set_attribute("cognix.retrieval.candidate_count", len(results.results))
+                span.set_status(StatusCode.OK)
         finally:
             await qdrant.client.close()
 

@@ -15,6 +15,7 @@ from app.config import EnvironmentType, get_settings
 from app.core.database import async_session_factory, engine
 from app.core.exceptions import CognixError
 from app.core.logging_config import setup_logging
+from app.core.observability import AITraceMiddleware, arize_tracing
 from app.core.pipeline.job_queue import JobQueue
 from app.core.rate_limit_store import PostgresRateLimitStore
 from app.core.vector_store import QdrantService
@@ -32,26 +33,31 @@ async def lifespan(app: FastAPI):
         "Starting %s %s (%s)", settings.app_name, settings.app_version, settings.environment
     )
 
-    job_queue = JobQueue()
-    cleanup = None
-    try:
-        qdrant = QdrantService()
+    async with arize_tracing(settings) as tracer:
+        app.state.ai_tracer = tracer
+        job_queue = JobQueue()
+        cleanup = None
         try:
-            await qdrant.initialize()
+            qdrant = QdrantService()
+            try:
+                await qdrant.initialize()
+            finally:
+                await qdrant.client.close()
+            await job_queue.start(async_session_factory)
+            rate_limiter: RateLimiter = app.state.rate_limiter
+            if rate_limiter.store is not None:
+                cleanup = create_task(
+                    rate_limiter.store.prune_periodically(), name="rate-limit-cleanup"
+                )
+            yield
         finally:
-            await qdrant.client.close()
-        await job_queue.start(async_session_factory)
-        rate_limiter: RateLimiter = app.state.rate_limiter
-        if rate_limiter.store is not None:
-            cleanup = create_task(rate_limiter.store.prune_periodically(), name="rate-limit-cleanup")
-        yield
-    finally:
-        if cleanup is not None:
-            cleanup.cancel()
-            with suppress(CancelledError):
-                await cleanup
-        await job_queue.stop()
-        await engine.dispose()
+            app.state.ai_tracer = None
+            if cleanup is not None:
+                cleanup.cancel()
+                with suppress(CancelledError):
+                    await cleanup
+            await job_queue.stop()
+            await engine.dispose()
 
 
 def create_app() -> FastAPI:
@@ -73,6 +79,8 @@ def create_app() -> FastAPI:
         UploadLimitMiddleware, prefix=settings.api_prefix, file_limit=settings.max_upload_size_bytes
     )
     app.add_middleware(RateLimitMiddleware)
+    if settings.arize_enabled:
+        app.add_middleware(AITraceMiddleware, prefix=settings.api_prefix)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,

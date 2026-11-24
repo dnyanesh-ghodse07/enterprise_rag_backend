@@ -42,6 +42,36 @@ Use `.env` as your local override file. Use `.env.local` when you need a second,
 
 `APP_ENV` selects the environment from the process, with legacy process `ENVIRONMENT` as a fallback. If you customized `DEBUG`, move that value to `COGNIX_DEBUG`. Use `QDRANT_URL` for a full local or managed endpoint. Existing `QDRANT_CLUSTER` and `CLUSTER` values are accepted. `ALLOWED_ORIGINS` is a JSON array, for example `["https://app.example.com"]`. CORS origins are empty by default in deployed environments.
 
+## AI observability with Arize AX Free
+
+AX Free includes 25,000 spans and 1 GB of ingestion per month, with 15-day retention. OpenAI calls still use your existing OpenAI account and billing. [Arize pricing](https://arize.com/pricing/)
+
+1. In Arize AX, open **Settings → API Keys** in your space. Copy the Space ID and create an API key. [Arize tracing quickstart](https://arize.com/docs/ax/get-started/get-started-tracing)
+2. Set these values in your local `.env`. On FastAPI Cloud, use the app's runtime environment settings and mark `ARIZE_API_KEY` as a secret. For Docker, use the deployment env file. Select `us`, `eu`, or `ca` to match your Arize space. [Arize regional endpoints](https://github.com/Arize-ai/arize-skills/blob/main/skills/arize-instrumentation/references/regions-and-endpoints.md)
+
+   ```dotenv
+   ARIZE_ENABLED=true
+   ARIZE_SPACE_ID=<your-space-id>
+   ARIZE_API_KEY=<your-api-key>
+   ARIZE_REGION=us
+   ARIZE_SAMPLE_RATE=0.1
+   ```
+
+   The project name defaults to the app environment, for example `cognix-local` or `cognix-production`. Set `ARIZE_PROJECT_NAME` to override it.
+3. For a local smoke test, temporarily set `ARIZE_SAMPLE_RATE=1`, then run `make dev` or restart with `make backend` if dependencies and services are already in place. Submit a chat question against an indexed document. Open **Tracing Projects → cognix-local** in Arize and expand the trace. Look for OpenAI completion, embedding, and Qdrant spans as applicable. Turn sampling back down after the check.
+
+Chat and agent spans cover both JSON and SSE responses. Search records Qdrant timing and candidate counts, and queued ingestion groups embedding calls under a document processing span. Exported fields include model names, token counts, timing, status, and registered tool names. Prompts, generated text, document contents, vectors, tool arguments and results, tenant identifiers, and exception messages stay out of the export.
+
+Sampling retains whole traces. To estimate monthly volume, multiply the number of traced requests and jobs by their average spans per trace and the sampling rate. For example, 20,000 operations at 8 spans each and a rate of `0.1` produce about 16,000 spans. Agent loops and large ingestion jobs can create more spans per trace.
+
+### AI usage
+
+In Arize, open an LLM span to inspect input, output, total, cached input, and reasoning tokens when OpenAI reports them. The trace view shows estimated LLM cost for models with matching Arize pricing. Embedding spans show the input and total token counts. [Arize cost tracking](https://arize.com/docs/ax/instrument/how-cost-tracking-works)
+
+Cognix writes one `ai.usage` event per OpenAI SDK call at `INFO`, including chat streams, agent steps, and embedding batches. `AI_USAGE_LOG_ENABLED` defaults to `true` and works independently of Arize sampling. In deployment logs, filter for `event=ai.usage`, then count calls and sum tokens by `model` and `operation`. For structured fields locally, set `LOG_FORMAT=json`. Cached and reasoning tokens are included in their parent token counts.
+
+If OpenAI returns no usage, the event contains `usage_reported=false` and unknown token counts. This can happen when a stream ends before the final usage chunk. For billed totals, use OpenAI's project Analytics. [OpenAI streaming usage](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) · [OpenAI usage and costs](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs)
+
 ## Deploying
 
 ### FastAPI Cloud with Neon Postgres and Object Storage

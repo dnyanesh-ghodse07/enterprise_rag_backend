@@ -23,6 +23,7 @@ from openai import AsyncOpenAI
 from app.config import get_settings
 from app.core.agent.guardrails import AgentGuardrails
 from app.core.agent.registry import ToolRegistry
+from app.core.observability import trace_openai_call
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -153,13 +154,16 @@ class AgentExecutor:
             
             # ─── Call LLM ─────────────────────────────────────
             try:
-                response = await self.client.chat.completions.create(
-                    model=settings.llm_model,
-                    messages=messages,
-                    tools=tools if tools else None,
-                    tool_choice="auto",
-                    temperature=0.1,
-                    max_tokens=settings.llm_max_tokens,
+                response = await trace_openai_call(
+                    "openai.agent.completions", "LLM", settings.llm_model,
+                    self.client.chat.completions.create(
+                        model=settings.llm_model,
+                        messages=messages,
+                        tools=tools if tools else None,
+                        tool_choice="auto",
+                        temperature=0.1,
+                        max_tokens=settings.llm_max_tokens,
+                    ),
                 )
             except Exception as e:
                 logger.error(f"Agent LLM call failed: {e}")
@@ -260,11 +264,14 @@ class AgentExecutor:
         })
         
         try:
-            final_response = await self.client.chat.completions.create(
-                model=settings.llm_model,
-                messages=messages,
-                temperature=0.1,
-                max_tokens=settings.llm_max_tokens,
+            final_response = await trace_openai_call(
+                "openai.agent.completions", "LLM", settings.llm_model,
+                self.client.chat.completions.create(
+                    model=settings.llm_model,
+                    messages=messages,
+                    temperature=0.1,
+                    max_tokens=settings.llm_max_tokens,
+                ),
             )
             answer = final_response.choices[0].message.content or ""
         except Exception:
@@ -358,13 +365,16 @@ class AgentExecutor:
             yield f"data: {json.dumps({'type': 'step_start', 'step': step_count})}\n\n"
             
             try:
-                response = await self.client.chat.completions.create(
-                    model=settings.llm_model,
-                    messages=messages,
-                    tools=tools if tools else None,
-                    tool_choice="auto",
-                    temperature=0.1,
-                    max_tokens=settings.llm_max_tokens,
+                response = await trace_openai_call(
+                    "openai.agent.completions", "LLM", settings.llm_model,
+                    self.client.chat.completions.create(
+                        model=settings.llm_model,
+                        messages=messages,
+                        tools=tools if tools else None,
+                        tool_choice="auto",
+                        temperature=0.1,
+                        max_tokens=settings.llm_max_tokens,
+                    ),
                 )
             except Exception as e:
                 yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"

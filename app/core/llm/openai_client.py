@@ -20,15 +20,25 @@ COST AWARENESS:
 """
 
 import logging
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
+from typing import cast
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, omit
+from openai.types.chat import ChatCompletionMessageParam
 
 from app.config import get_settings
 from app.core.llm.base import BaseLLMClient, LLMMessage, LLMResponse
+from app.core.observability import openai_call, trace_openai_call
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
+
+
+def _completion_messages(messages: list[LLMMessage]) -> list[ChatCompletionMessageParam]:
+    return [
+        cast("ChatCompletionMessageParam", {"role": message.role, "content": message.content})
+        for message in messages
+    ]
 
 
 class OpenAIClient(BaseLLMClient):
@@ -56,15 +66,15 @@ class OpenAIClient(BaseLLMClient):
         Used for background processing and testing.
         """
         try:
-            response = await self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": m.role, "content": m.content}
-                    for m in messages
-                ],
-                temperature=temperature,
-                max_tokens=max_tokens,
-                top_p=settings.llm_top_p,
+            response = await trace_openai_call(
+                "openai.chat.completions", "LLM", self.model,
+                self.client.chat.completions.create(
+                    model=self.model,
+                    messages=_completion_messages(messages),
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    top_p=settings.llm_top_p,
+                ),
             )
             
             choice = response.choices[0]
@@ -102,21 +112,27 @@ class OpenAIClient(BaseLLMClient):
         The async for loop receives chunks in real-time.
         """
         try:
-            stream = await self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": m.role, "content": m.content}
-                    for m in messages
-                ],
-                temperature=temperature,
-                max_tokens=max_tokens,
-                top_p=settings.llm_top_p,
-                stream=True,
-            )
-            
-            async for chunk in stream:
-                if chunk.choices and chunk.choices[0].delta.content:
-                    yield chunk.choices[0].delta.content
+            with openai_call(
+                "openai.chat.completions.stream", "LLM", self.model, streaming=True
+            ) as call:
+                stream = await self.client.chat.completions.create(
+                    model=self.model,
+                    messages=_completion_messages(messages),
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    top_p=settings.llm_top_p,
+                    stream=True,
+                    stream_options={"include_usage": True} if call.capture_usage else omit,
+                )
+
+                async with stream:
+                    async for chunk in stream:
+                        if call.capture_usage:
+                            call.model = chunk.model
+                            if chunk.usage is not None:
+                                call.usage = chunk.usage
+                        if chunk.choices and chunk.choices[0].delta.content:
+                            yield chunk.choices[0].delta.content
         
         except Exception as e:
             logger.error(f"OpenAI streaming failed: {e}")

@@ -15,7 +15,10 @@ That's it. The agent automatically sees the new tool.
 import logging
 from typing import Any
 
+from opentelemetry.trace import StatusCode
+
 from app.core.agent.tools import Tool
+from app.core.observability import ai_span
 
 logger = logging.getLogger(__name__)
 
@@ -64,9 +67,12 @@ class ToolRegistry:
             return f"Error: Tool '{name}' has no handler."
         
         try:
-            result = await tool.handler(**arguments)
+            with ai_span("cognix.agent.tool", "TOOL") as span:
+                span.set_attribute("tool.name", tool.name)
+                result = str(await tool.handler(**arguments))
+                span.set_status(StatusCode.OK)
             logger.info(f"Tool '{name}' executed successfully")
-            return str(result)
+            return result
         except Exception as e:
             logger.error(f"Tool '{name}' failed: {e}")
             return f"Error executing {name}: {str(e)}"
