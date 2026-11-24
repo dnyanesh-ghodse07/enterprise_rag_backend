@@ -20,6 +20,9 @@ def isolated_settings(monkeypatch, tmp_path):
         "CLUSTER",
         "LOG_LEVEL",
         "DATABASE_URL",
+        "FASTAPICLOUD_DEPLOYMENT_ID",
+        "STORAGE_BACKEND",
+        "S3_BUCKET_NAME",
         "S3_ENDPOINT_URL",
         "S3_REGION",
         "S3_ACCESS_KEY",
@@ -106,3 +109,18 @@ def test_neon_storage_uses_aws_environment_variables(monkeypatch):
 
     monkeypatch.setenv("S3_REGION", "us-west-2")
     assert config.Settings().s3_region == "us-west-2"
+
+
+def test_fastapi_cloud_validates_s3_settings_when_backend_is_omitted(monkeypatch):
+    assert config.get_settings("development").storage_backend == "local"
+
+    monkeypatch.setenv("FASTAPICLOUD_DEPLOYMENT_ID", "test-deployment")
+    config.get_settings.cache_clear()
+    with pytest.raises(ValidationError, match="S3_BUCKET_NAME must be set"):
+        config.get_settings("development")
+
+    monkeypatch.setenv("S3_BUCKET_NAME", "documents")
+    monkeypatch.setenv("S3_REGION", "us-east-1")
+    monkeypatch.setenv("S3_ACCESS_KEY", "test-access-key")
+    monkeypatch.setenv("S3_SECRET_KEY", "test-secret-key")
+    assert config.get_settings("development").storage_backend == "s3"

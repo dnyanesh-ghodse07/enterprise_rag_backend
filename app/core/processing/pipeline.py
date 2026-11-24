@@ -68,7 +68,13 @@ class ProcessingPipeline:
 
         if progress is not None:
             await progress("extract")
-        file_content = await get_storage().get(document.storage_key)
+        storage = get_storage()
+        try:
+            file_content = await storage.get(document.storage_key)
+        except FileNotFoundError as exc:
+            raise PermanentError(
+                "The source file is missing from storage. Restore it or upload a new version."
+            ) from exc
         extraction = await extractor.extract(file_content, document.filename)
         if not extraction.success:
             raise PermanentError(extraction.error or "Text extraction failed")

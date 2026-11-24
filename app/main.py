@@ -29,7 +29,11 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     setup_logging(settings.log_level, settings.log_format)
     logger.info(
-        "Starting %s %s (%s)", settings.app_name, settings.app_version, settings.environment
+        "Starting %s %s (%s) with %s document storage",
+        settings.app_name,
+        settings.app_version,
+        settings.environment,
+        settings.storage_backend,
     )
 
     job_queue = JobQueue()
