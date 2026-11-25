@@ -8,7 +8,7 @@ EVENTS:
 
 SECURITY:
   Each webhook request includes an HMAC-SHA256 signature
-  in the X-Cognix-Signature header. The recipient verifies
+  in the X-Rio-Signature header. The recipient verifies
   this using their shared secret.
 """
 
@@ -35,7 +35,7 @@ async def dispatch_webhook(
 ) -> bool:
     """
     Send a webhook notification.
-    
+
     Returns True if the webhook was delivered successfully.
     """
     payload = {
@@ -43,23 +43,23 @@ async def dispatch_webhook(
         "timestamp": time.time(),
         "data": data,
     }
-    
+
     body = json.dumps(payload)
-    
+
     # Calculate HMAC signature
     headers = {
         "Content-Type": "application/json",
-        "X-Cognix-Event": event,
+        "X-Rio-Event": event,
     }
-    
+
     if secret:
         signature = hmac.new(
             secret.encode(),
             body.encode(),
             hashlib.sha256,
         ).hexdigest()
-        headers["X-Cognix-Signature"] = f"sha256={signature}"
-    
+        headers["X-Rio-Signature"] = f"sha256={signature}"
+
     try:
         async with httpx.AsyncClient() as client:
             response = await client.post(
@@ -68,16 +68,14 @@ async def dispatch_webhook(
                 headers=headers,
                 timeout=settings.webhook_timeout_seconds,
             )
-            
+
             if response.status_code < 300:
                 logger.info(f"Webhook delivered: {event} → {url}")
                 return True
             else:
-                logger.warning(
-                    f"Webhook failed: {url} returned {response.status_code}"
-                )
+                logger.warning(f"Webhook failed: {url} returned {response.status_code}")
                 return False
-    
+
     except Exception as e:
         logger.error(f"Webhook error: {url}: {e}")
         return False

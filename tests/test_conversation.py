@@ -53,20 +53,20 @@ async def test_add_message_and_auto_title():
     user_msg = await service.add_message(
         conversation=conv,
         role="user",
-        content="What is Cognix RAG platform?",
+        content="What is Rio RAG platform?",
     )
 
     assert user_msg.conversation_id == conv.id
     assert user_msg.role == "user"
-    assert user_msg.content == "What is Cognix RAG platform?"
-    assert conv.title == "What is Cognix RAG platform?"
+    assert user_msg.content == "What is Rio RAG platform?"
+    assert conv.title == "What is Rio RAG platform?"
     assert conv.message_count == 1
     db.add.assert_called_once_with(user_msg)
 
     asst_msg = await service.add_message(
         conversation=conv,
         role="assistant",
-        content="Cognix is an enterprise RAG platform.",
+        content="Rio is an enterprise RAG platform.",
         sources_used=3,
         model_used="gpt-4o",
     )

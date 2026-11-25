@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 
 # ─── System Prompt ────────────────────────────────────────────
-SYSTEM_PROMPT = """You are Cognix AI, an intelligent knowledge assistant for enterprise organizations.
+SYSTEM_PROMPT = """You are Rio AI, an intelligent knowledge assistant for enterprise organizations.
 
 ## Your Primary Directive
 Answer questions accurately using ONLY the provided context documents. You are a research assistant, not an oracle.
@@ -63,7 +63,7 @@ Do NOT guess or extrapolate beyond what the context states."""
 class PromptBuilder:
     """
     Builds prompts for the RAG chain.
-    
+
     USAGE:
         builder = PromptBuilder()
         messages = builder.build(
@@ -72,18 +72,18 @@ class PromptBuilder:
             chat_history=[...],
         )
     """
-    
+
     def __init__(self):
         """Initialize with tokenizer for budget management."""
         try:
             self.encoding = tiktoken.encoding_for_model("gpt-4o")
         except Exception:
             self.encoding = tiktoken.get_encoding("cl100k_base")
-    
+
     def count_tokens(self, text: str) -> int:
         """Count tokens in a text string."""
         return len(self.encoding.encode(text))
-    
+
     def build(
         self,
         question: str,
@@ -92,7 +92,7 @@ class PromptBuilder:
     ) -> list[LLMMessage]:
         """
         Build the complete prompt for the RAG chain.
-        
+
         TOKEN BUDGET ALLOCATION:
         1. System prompt: ~500 tokens (fixed)
         2. Context: up to max_context_tokens (trimmed if needed)
@@ -101,18 +101,18 @@ class PromptBuilder:
         5. Reserve max_response_tokens for the LLM's answer
         """
         messages: list[LLMMessage] = []
-        
+
         # ─── 1. System Prompt ─────────────────────────────────
         messages.append(LLMMessage(role="system", content=SYSTEM_PROMPT))
-        
+
         # ─── 2. Format Context ────────────────────────────────
         context_text = self._format_context(search_results)
-        
+
         # ─── 3. Trim Chat History ─────────────────────────────
         if chat_history:
             trimmed_history = self._trim_history(chat_history)
             messages.extend(trimmed_history)
-        
+
         # ─── 4. Build User Message ────────────────────────────
         if context_text:
             user_message = (
@@ -129,9 +129,9 @@ class PromptBuilder:
                 f"## QUESTION\n"
                 f"{question}"
             )
-        
+
         messages.append(LLMMessage(role="user", content=user_message))
-        
+
         # ─── Log token usage ──────────────────────────────────
         total_tokens = sum(self.count_tokens(m.content) for m in messages)
         logger.info(
@@ -139,31 +139,31 @@ class PromptBuilder:
             f"({len(search_results)} sources, "
             f"{len(chat_history or [])} history messages)"
         )
-        
+
         return messages
-    
+
     def _format_context(self, results: list[SearchResult]) -> str:
         """
         Format search results as numbered context for the prompt.
-        
+
         FORMAT:
           [1] Source: Q4 Financial Report | Page: 7 | Section: Revenue Analysis
           Q4 revenue was $50M, representing 3% growth over the previous quarter.
-          
+
           [2] Source: Annual Summary | Page: 2 | Section: Overview
           Full year revenue reached $180M, a 5% increase year-over-year.
-        
+
         TOKEN BUDGET:
           We stop adding context once we exceed max_context_tokens.
           This ensures we never overflow the context window.
         """
         if not results:
             return ""
-        
+
         context_parts = []
         total_tokens = 0
         max_tokens = settings.max_context_tokens
-        
+
         for i, result in enumerate(results, 1):
             # Build source header
             source_parts = []
@@ -173,15 +173,12 @@ class PromptBuilder:
                 source_parts.append(f"Page: {result.page_number}")
             if result.section_heading:
                 source_parts.append(f"Section: {result.section_heading}")
-            
+
             source_header = " | ".join(source_parts) if source_parts else f"Source {i}"
-            
+
             # Format the context entry
-            entry = (
-                f"[{i}] {source_header}\n"
-                f"{result.content}\n"
-            )
-            
+            entry = f"[{i}] {source_header}\n" f"{result.content}\n"
+
             # Check token budget
             entry_tokens = self.count_tokens(entry)
             if total_tokens + entry_tokens > max_tokens:
@@ -190,42 +187,42 @@ class PromptBuilder:
                     f"({total_tokens}/{max_tokens} tokens)"
                 )
                 break
-            
+
             context_parts.append(entry)
             total_tokens += entry_tokens
-        
+
         return "\n".join(context_parts)
-    
+
     def _trim_history(
         self,
         history: list[LLMMessage],
     ) -> list[LLMMessage]:
         """
         Trim conversation history to fit within token budget.
-        
+
         STRATEGY: Keep the most RECENT messages.
         Old messages are less relevant for follow-up questions.
-        
+
         We trim from the BEGINNING (oldest messages first)
         until the history fits within max_history_tokens.
         """
         max_tokens = settings.max_history_tokens
         max_messages = settings.max_history_messages
-        
+
         # Limit number of messages first
         if len(history) > max_messages:
             history = history[-max_messages:]
-        
+
         # Then trim by token count
         total_tokens = sum(self.count_tokens(m.content) for m in history)
-        
+
         while total_tokens > max_tokens and len(history) > 2:
             # Remove oldest message (but keep at least one exchange)
             removed = history.pop(0)
             total_tokens -= self.count_tokens(removed.content)
-        
+
         return history
-    
+
     def build_summary_prompt(
         self,
         question: str,
@@ -233,24 +230,21 @@ class PromptBuilder:
     ) -> list[LLMMessage]:
         """
         Build a prompt specifically for document summarization.
-        
+
         Different from Q&A — focuses on comprehensive coverage
         rather than specific answer extraction.
         """
         context_text = self._format_context(search_results)
-        
+
         system = (
             "You are a document summarization assistant. "
             "Provide a comprehensive summary of the provided context. "
             "Organize the summary with clear headings and bullet points. "
             "Cite sources using [1], [2], etc."
         )
-        
-        user_msg = (
-            f"## CONTEXT\n{context_text}\n\n"
-            f"## TASK\n{question}"
-        )
-        
+
+        user_msg = f"## CONTEXT\n{context_text}\n\n" f"## TASK\n{question}"
+
         return [
             LLMMessage(role="system", content=system),
             LLMMessage(role="user", content=user_msg),

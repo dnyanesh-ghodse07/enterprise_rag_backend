@@ -1,5 +1,5 @@
 """
-Agent executor — the brain of the Cognix agent.
+Agent executor — the brain of the Rio agent.
 
 This is the ReAct loop implementation:
 1. Send messages + tools to LLM
@@ -32,8 +32,9 @@ logger = logging.getLogger(__name__)
 @dataclass
 class AgentStep:
     """Record of one step in the agent's reasoning."""
+
     step_number: int
-    action: str            # "think", "tool_call", "answer"
+    action: str  # "think", "tool_call", "answer"
     tool_name: str | None = None
     tool_input: dict | None = None
     tool_output: str | None = None
@@ -45,13 +46,14 @@ class AgentStep:
 @dataclass
 class AgentResult:
     """Final result from the agent."""
+
     answer: str
     steps: list[AgentStep] = field(default_factory=list)
     total_steps: int = 0
     total_tokens: int = 0
     total_cost: float = 0.0
     total_duration_ms: float = 0
-    was_truncated: bool = False     # Hit guardrail limit
+    was_truncated: bool = False  # Hit guardrail limit
 
 
 AGENT_SYSTEM_PROMPT = """You are Cognix AI, an intelligent knowledge assistant with access to tools.
@@ -81,12 +83,12 @@ Do not make unnecessary tool calls."""
 class AgentExecutor:
     """
     Executes the ReAct agent loop.
-    
+
     USAGE:
         executor = AgentExecutor(registry, guardrails)
         result = await executor.run(question, chat_history)
     """
-    
+
     def __init__(
         self,
         registry: ToolRegistry,
@@ -95,7 +97,7 @@ class AgentExecutor:
         self.registry = registry
         self.guardrails = guardrails or AgentGuardrails()
         self.client = AsyncOpenAI(api_key=settings.openai_api_key)
-    
+
     async def run(
         self,
         question: str,
@@ -103,55 +105,55 @@ class AgentExecutor:
     ) -> AgentResult:
         """
         Run the agent loop until completion or guardrail trigger.
-        
+
         This is the main entry point for the agent.
         """
         start_time = time.time()
-        
+
         # Build initial messages
         messages: list[dict] = [
             {"role": "system", "content": AGENT_SYSTEM_PROMPT},
         ]
-        
+
         if chat_history:
             messages.extend(chat_history)
-        
+
         messages.append({"role": "user", "content": question})
-        
+
         # Get tools in OpenAI format
         tools = self.registry.get_openai_schemas()
-        
+
         steps: list[AgentStep] = []
         total_tokens = 0
         total_cost = 0.0
         step_count = 0
         was_truncated = False
-        
+
         # ─── Agent Loop ──────────────────────────────────────
         while True:
             step_count += 1
             step_start = time.time()
-            
+
             # Check guardrails
             if not self.guardrails.check_step_limit(step_count):
                 was_truncated = True
                 break
-            
+
             if not self.guardrails.check_token_budget(total_tokens):
                 was_truncated = True
                 break
-            
+
             if not self.guardrails.check_cost_budget(total_cost):
                 was_truncated = True
                 break
-            
+
             # Check time limit
             elapsed = time.time() - start_time
             if elapsed > self.guardrails.max_execution_seconds:
                 was_truncated = True
                 logger.warning("Agent hit time limit")
                 break
-            
+
             # ─── Call LLM ─────────────────────────────────────
             try:
                 response = await self.client.chat.completions.create(
@@ -164,7 +166,7 @@ class AgentExecutor:
                 )
             except Exception as exc:
                 raise ExternalServiceError("AI service") from exc
-            
+
             # Track usage
             usage = response.usage
             if usage:
@@ -172,67 +174,69 @@ class AgentExecutor:
                 total_tokens += step_tokens
                 # Estimate cost (GPT-4o pricing)
                 total_cost += (
-                    usage.prompt_tokens * 2.50 / 1_000_000 +
-                    usage.completion_tokens * 10.00 / 1_000_000
+                    usage.prompt_tokens * 2.50 / 1_000_000
+                    + usage.completion_tokens * 10.00 / 1_000_000
                 )
-            
+
             message = response.choices[0].message
             step_duration = (time.time() - step_start) * 1000
-            
+
             # ─── Check if LLM wants to use tools ──────────────
             if message.tool_calls:
                 # Add the assistant's message (with tool calls) to history
-                messages.append({
-                    "role": "assistant",
-                    "content": message.content,
-                    "tool_calls": [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.function.name,
-                                "arguments": tc.function.arguments,
-                            },
-                        }
-                        for tc in message.tool_calls
-                    ],
-                })
-                
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": message.content,
+                        "tool_calls": [
+                            {
+                                "id": tc.id,
+                                "type": "function",
+                                "function": {
+                                    "name": tc.function.name,
+                                    "arguments": tc.function.arguments,
+                                },
+                            }
+                            for tc in message.tool_calls
+                        ],
+                    }
+                )
+
                 # Execute each tool call (potentially in parallel)
                 tool_tasks = []
                 for tool_call in message.tool_calls:
-                    tool_tasks.append(
-                        self._execute_tool_call(tool_call, step_count)
-                    )
-                
+                    tool_tasks.append(self._execute_tool_call(tool_call, step_count))
+
                 tool_results = await asyncio.gather(*tool_tasks)
-                
+
                 # Add results to messages and steps
-                for tool_call, (result, step) in zip(
-                    message.tool_calls, tool_results
-                ):
+                for tool_call, (result, step) in zip(message.tool_calls, tool_results):
                     step.duration_ms = step_duration
                     step.tokens_used = step_tokens if usage else 0
                     steps.append(step)
-                    
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": result,
-                    })
-            
+
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
+                            "content": result,
+                        }
+                    )
+
             else:
                 # ─── LLM responded with text — we're done! ────
-                steps.append(AgentStep(
-                    step_number=step_count,
-                    action="answer",
-                    thought=message.content,
-                    tokens_used=step_tokens if usage else 0,
-                    duration_ms=step_duration,
-                ))
-                
+                steps.append(
+                    AgentStep(
+                        step_number=step_count,
+                        action="answer",
+                        thought=message.content,
+                        tokens_used=step_tokens if usage else 0,
+                        duration_ms=step_duration,
+                    )
+                )
+
                 total_duration = (time.time() - start_time) * 1000
-                
+
                 return AgentResult(
                     answer=message.content or "I could not generate an answer.",
                     steps=steps,
@@ -242,18 +246,20 @@ class AgentExecutor:
                     total_duration_ms=total_duration,
                     was_truncated=False,
                 )
-        
+
         # ─── Guardrail triggered — force conclusion ───────────
         # Ask LLM to summarize what it has so far
-        messages.append({
-            "role": "user",
-            "content": (
-                "You've reached the maximum number of steps. "
-                "Please provide the best answer you can with "
-                "the information gathered so far."
-            ),
-        })
-        
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "You've reached the maximum number of steps. "
+                    "Please provide the best answer you can with "
+                    "the information gathered so far."
+                ),
+            }
+        )
+
         try:
             final_response = await self.client.chat.completions.create(
                 model=settings.llm_model,
@@ -264,9 +270,9 @@ class AgentExecutor:
             answer = final_response.choices[0].message.content or ""
         except Exception:
             answer = "I reached my processing limit. Please try a simpler question."
-        
+
         total_duration = (time.time() - start_time) * 1000
-        
+
         return AgentResult(
             answer=answer,
             steps=steps,
@@ -276,7 +282,7 @@ class AgentExecutor:
             total_duration_ms=total_duration,
             was_truncated=was_truncated,
         )
-    
+
     async def _execute_tool_call(
         self,
         tool_call: Any,
@@ -284,7 +290,7 @@ class AgentExecutor:
     ) -> tuple[str, AgentStep]:
         """Execute a single tool call and return the result + step record."""
         tool_name = tool_call.function.name
-        
+
         try:
             arguments = json.loads(tool_call.function.arguments)
         except json.JSONDecodeError:
@@ -294,23 +300,21 @@ class AgentExecutor:
                 tool_name=tool_name,
                 thought="Failed to parse arguments",
             )
-        
+
         # Check guardrails
         tool = self.registry.get(tool_name)
-        if tool and not self.guardrails.is_tool_allowed(
-            tool_name, tool.is_destructive
-        ):
+        if tool and not self.guardrails.is_tool_allowed(tool_name, tool.is_destructive):
             return f"Error: Tool '{tool_name}' is not allowed.", AgentStep(
                 step_number=step_number,
                 action="tool_blocked",
                 tool_name=tool_name,
                 tool_input=arguments,
             )
-        
+
         # Execute
         logger.info(f"Agent step {step_number}: {tool_name}({arguments})")
         result = await self.registry.execute(tool_name, arguments)
-        
+
         return result, AgentStep(
             step_number=step_number,
             action="tool_call",
@@ -318,7 +322,7 @@ class AgentExecutor:
             tool_input=arguments,
             tool_output=result[:500],  # Truncate for trace
         )
-    
+
     async def run_stream(
         self,
         question: str,
@@ -326,7 +330,7 @@ class AgentExecutor:
     ) -> AsyncIterator[str]:
         """
         Streaming version of the agent loop.
-        
+
         Yields SSE events for each step:
           - step_start: Agent is thinking
           - tool_call: Agent is using a tool
@@ -335,23 +339,23 @@ class AgentExecutor:
           - done: Finished
         """
         start_time = time.time()
-        
+
         messages: list[dict] = [
             {"role": "system", "content": AGENT_SYSTEM_PROMPT},
         ]
         if chat_history:
             messages.extend(chat_history)
         messages.append({"role": "user", "content": question})
-        
+
         tools = self.registry.get_openai_schemas()
         step_count = 0
         total_tokens = 0
-        
+
         while step_count < self.guardrails.max_steps:
             step_count += 1
-            
+
             yield f"data: {json.dumps({'type': 'step_start', 'step': step_count})}\n\n"
-            
+
             try:
                 response = await self.client.chat.completions.create(
                     model=settings.llm_model,
@@ -363,64 +367,68 @@ class AgentExecutor:
                 )
             except Exception as exc:
                 raise ExternalServiceError("AI service") from exc
-            
+
             if response.usage:
                 total_tokens += response.usage.total_tokens
-            
+
             message = response.choices[0].message
-            
+
             if message.tool_calls:
-                messages.append({
-                    "role": "assistant",
-                    "content": message.content,
-                    "tool_calls": [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.function.name,
-                                "arguments": tc.function.arguments,
-                            },
-                        }
-                        for tc in message.tool_calls
-                    ],
-                })
-                
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": message.content,
+                        "tool_calls": [
+                            {
+                                "id": tc.id,
+                                "type": "function",
+                                "function": {
+                                    "name": tc.function.name,
+                                    "arguments": tc.function.arguments,
+                                },
+                            }
+                            for tc in message.tool_calls
+                        ],
+                    }
+                )
+
                 for tool_call in message.tool_calls:
                     tool_name = tool_call.function.name
                     try:
                         args = json.loads(tool_call.function.arguments)
                     except Exception:
                         args = {}
-                    
+
                     yield f"data: {json.dumps({'type': 'tool_call', 'tool': tool_name, 'args': args})}\n\n"
-                    
+
                     result = await self.registry.execute(tool_name, args)
-                    
+
                     yield f"data: {json.dumps({'type': 'tool_result', 'tool': tool_name, 'result': result[:200]})}\n\n"
-                    
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": result,
-                    })
+
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
+                            "content": result,
+                        }
+                    )
             else:
                 # Final answer — stream it
                 # For now, send the complete answer (streaming the final step
                 # would require an additional streaming LLM call)
                 answer = message.content or ""
-                
+
                 # Send in chunks to simulate streaming
-                words = answer.split(' ')
+                words = answer.split(" ")
                 for i in range(0, len(words), 3):
-                    chunk = ' '.join(words[i:i+3])
+                    chunk = " ".join(words[i : i + 3])
                     if i > 0:
-                        chunk = ' ' + chunk
+                        chunk = " " + chunk
                     yield f"data: {json.dumps({'type': 'token', 'content': chunk})}\n\n"
                     await asyncio.sleep(0.02)
-                
+
                 total_duration = (time.time() - start_time) * 1000
                 yield f"data: {json.dumps({'type': 'done', 'steps': step_count, 'tokens': total_tokens, 'duration_ms': round(total_duration, 2)})}\n\n"
                 return
-        
+
         yield f"data: {json.dumps({'type': 'done', 'steps': step_count, 'tokens': total_tokens, 'truncated': True})}\n\n"

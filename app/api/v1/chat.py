@@ -24,18 +24,16 @@ from app.services.rag_service import RAGService
 from app.core.query_intelligence import QueryRouter
 from app.core.llm.base import LLMMessage
 
-
-
 router = APIRouter()
 
 
 @router.post(
     "/ask",
     dependencies=[Depends(limit_user_work)],
-    summary="Ask Cognix AI a question",
+    summary="Ask Rio AI a question",
     description=(
         "Ask a question about your documents. "
-        "Cognix searches your knowledge base, retrieves relevant context, "
+        "Rio searches your knowledge base, retrieves relevant context, "
         "and generates a grounded answer with source citations."
     ),
 )
@@ -47,18 +45,18 @@ async def ask_question(
 ):
     """
     Ask a question and get an answer grounded in your documents.
-    
+
     MODES:
     - stream=false (default): Returns complete JSON response
     - stream=true: Returns Server-Sent Events (SSE) stream
-    
+
     EXAMPLE (non-streaming):
     POST /api/v1/chat/ask
     {
         "question": "What was Q4 revenue?",
         "stream": false
     }
-    
+
     RESPONSE:
     {
         "answer": "According to the Q4 Financial Report (page 7)...",
@@ -68,14 +66,14 @@ async def ask_question(
         ],
         "metadata": {"model": "gpt-4o", "total_tokens": 3200}
     }
-    
+
     EXAMPLE (streaming):
     POST /api/v1/chat/ask
     {
         "question": "What was Q4 revenue?",
         "stream": true
     }
-    
+
     RESPONSE (SSE):
     data: {"type": "sources", "sources": [...]}
     data: {"type": "token", "content": "According"}
@@ -86,7 +84,7 @@ async def ask_question(
     """
     await check_daily_query_ip_limit(http_request)
     rag = RAGService(db)
-    
+
     if request.stream:
         # ─── Streaming mode ──────────────────────────────────
         return StreamingResponse(
@@ -106,7 +104,7 @@ async def ask_question(
                 "X-Accel-Buffering": "no",  # Disable nginx buffering
             },
         )
-    
+
     # ─── Complete mode ────────────────────────────────────────
     result = await rag.ask(
         question=request.question,
@@ -115,7 +113,7 @@ async def ask_question(
         conversation_id=request.conversation_id,
         document_ids=request.document_ids,
     )
-    
+
     return result
 
 
@@ -176,6 +174,7 @@ async def delete_conversation(
         tenant_id=user.tenant_id,
     )
 
+
 @router.post(
     "/analyze-query",
     dependencies=[Depends(limit_user_work)],
@@ -189,7 +188,7 @@ async def analyze_query(
 ) -> dict:
     """
     Analyze a query and return the execution plan WITHOUT running it.
-    
+
     Useful for:
     - Debugging why a query produces bad results
     - Understanding the query intelligence pipeline
@@ -197,12 +196,12 @@ async def analyze_query(
     """
     await check_daily_query_ip_limit(http_request)
     router = QueryRouter()
-    
+
     # Simulate chat history if conversation_id provided
     chat_history: list[LLMMessage] = []
-    
+
     plan = await router.plan(request.question, chat_history)
-    
+
     return {
         "original_query": plan.original_query,
         "rewritten_query": plan.rewritten_query,

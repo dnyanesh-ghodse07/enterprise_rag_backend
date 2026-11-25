@@ -23,36 +23,37 @@ router = APIRouter()
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
+
 @router.get(
     "",
     response_model=HealthResponse,
     summary="Basic health check",
     description="Returns the basic health status of the application.",
     responses={
-        200:{
+        200: {
             "description": "Application is healthy",
-            "content":{
-                "application/json":{
-                    "example":{
-                        "status":"healthy",
-                        "name":"Cognix",
-                        "version":"0.1.0",
-                        "environment":"development",
-                        "timestamp":"2023-01-01T00:00:00.000Z",
-                        "checks": {}
+            "content": {
+                "application/json": {
+                    "example": {
+                        "status": "healthy",
+                        "name": "Rio AI",
+                        "version": "0.1.0",
+                        "environment": "development",
+                        "timestamp": "2023-01-01T00:00:00.000Z",
+                        "checks": {},
                     }
                 }
-            }
+            },
         }
-    }
+    },
 )
 async def health_check() -> HealthResponse:
     """
     Basic liveness probe.
-    
+
     Returns 200 if the process is running.
     Does NOT check external dependencies.
-    
+
     Used by: Kubernetes liveness probe, uptime monitors.
     """
     return HealthResponse(
@@ -61,7 +62,7 @@ async def health_check() -> HealthResponse:
         version=settings.app_version,
         environment=settings.environment,
         timestamp=datetime.now(UTC),
-        checks={}
+        checks={},
     )
 
 
@@ -77,24 +78,24 @@ async def health_check() -> HealthResponse:
         503: {
             "description": "A dependency is unavailable",
             "model": ErrorResponse,
-        }
-    }
+        },
+    },
 )
 async def readiness_check(request: Request) -> HealthResponse | Response:
     """
     Readiness probe — checks all dependencies.
-    
+
     Checks:
     - Database connectivity and the shared rate-limit table when enabled
     - Qdrant connectivity
     - Storage availability
-    
+
     If any check fails, returns 503 (Service Unavailable).
-    
+
     Used by: Kubernetes readiness probe, load balancers.
     """
     checks: dict[str, str] = {}
-    
+
     # ─── Database Check ────────────────────────────────────────
     limiter: RateLimiter = request.app.state.rate_limiter
     database_check = select(1)
@@ -107,7 +108,7 @@ async def readiness_check(request: Request) -> HealthResponse | Response:
     except (PostgresError, SQLAlchemyError, OSError) as e:
         logger.warning("database readiness check failed (%s)", type(e).__name__)
         checks["database"] = "unavailable"
-    
+
     # ─── Qdrant Check ──────────────────────────────────────────
     try:
         health_url = f"{settings.qdrant_endpoint}/healthz"
@@ -122,7 +123,7 @@ async def readiness_check(request: Request) -> HealthResponse | Response:
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         logger.warning("qdrant readiness check failed (%s)", type(e).__name__)
         checks["qdrant"] = "unavailable"
-    
+
     try:
         async with timeout(5):
             await get_storage().check_ready()
@@ -147,7 +148,8 @@ async def readiness_check(request: Request) -> HealthResponse | Response:
             details=response.model_dump(mode="json"),
         )
     return response
-    
+
+
 @router.get("/live", summary="Liveness check")
 async def liveness() -> dict:
     """Process is alive."""
