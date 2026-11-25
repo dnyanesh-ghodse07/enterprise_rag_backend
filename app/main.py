@@ -4,16 +4,17 @@ import logging
 from asyncio import CancelledError, create_task
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
 
+from app.api.errors import (
+    ERROR_RESPONSES,
+    ApiCORSMiddleware,
+    ApiErrorMiddleware,
+    register_error_handlers,
+)
 from app.api.router import api_router
 from app.config import EnvironmentType, get_settings
 from app.core.database import async_session_factory, engine
-from app.core.exceptions import CognixError
 from app.core.logging_config import setup_logging
 from app.core.pipeline.job_queue import JobQueue
 from app.core.rate_limit_store import PostgresRateLimitStore
@@ -67,6 +68,7 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if settings.debug else None,
         openapi_url="/openapi.json" if settings.debug else None,
         lifespan=lifespan,
+        responses=ERROR_RESPONSES,
     )
 
     store = None
@@ -77,8 +79,9 @@ def create_app() -> FastAPI:
         UploadLimitMiddleware, prefix=settings.api_prefix, file_limit=settings.max_upload_size_bytes
     )
     app.add_middleware(RateLimitMiddleware)
+    app.add_middleware(ApiErrorMiddleware)
     app.add_middleware(
-        CORSMiddleware,
+        ApiCORSMiddleware,
         allow_origins=settings.allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
@@ -86,42 +89,7 @@ def create_app() -> FastAPI:
         expose_headers=["Retry-After"],
     )
 
-    @app.exception_handler(CognixError)
-    async def cognix_error_handler(request: Request, exc: CognixError) -> JSONResponse:
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={
-                "error": {
-                    "code": exc.code,
-                    "message": exc.message,
-                    "details": jsonable_encoder(exc.details),
-                }
-            },
-        )
-
-    @app.exception_handler(RequestValidationError)
-    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-        errors = exc.errors()
-        if request.url.path.startswith(f"{settings.api_prefix}/auth/"):
-            errors = [
-                {key: value for key, value in error.items() if key not in ("input", "ctx")}
-                for error in errors
-            ]
-        return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
-
-    @app.exception_handler(Exception)
-    async def general_error_handler(request: Request, exc: Exception) -> JSONResponse:
-        logger.error("Unhandled request error", exc_info=exc)
-        return JSONResponse(
-            status_code=500,
-            content={
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": "An unexpected error occurred. Please try again later.",
-                    "details": {"type": type(exc).__name__} if settings.debug else {},
-                }
-            },
-        )
+    register_error_handlers(app)
 
     @app.get("/")
     async def root() -> dict[str, str]:

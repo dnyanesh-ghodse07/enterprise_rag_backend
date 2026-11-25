@@ -133,7 +133,7 @@ class PDFExtractor(BaseExtractor):
             return ExtractionResult(
                 text="",
                 success=False,
-                error=f"PDF extraction failed: {str(e)}",
+                error="Could not read the PDF. Check that it opens and upload a new version.",
             )
 
     def _detect_headings(self, page, text_blocks: list) -> list[str]:

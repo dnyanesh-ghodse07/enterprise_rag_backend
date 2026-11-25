@@ -36,7 +36,6 @@ from app.api.deps import CurrentUser, EditorUser, limit_editor_work, limit_uploa
 from app.config import get_settings
 from app.core.database import get_session
 from app.core.storage import get_storage
-from app.middleware.upload_limit import DETAIL as UPLOAD_SIZE_ERROR
 from app.models.document import DocumentStatus
 from app.schemas.auth import MessageResponse
 from app.schemas.document import (
@@ -57,10 +56,10 @@ router = APIRouter()
 async def read_upload(file: UploadFile) -> bytes:
     limit = get_settings().max_upload_size_bytes
     if file.size is not None and file.size > limit:
-        raise HTTPException(status_code=413, detail=UPLOAD_SIZE_ERROR)
+        raise HTTPException(status_code=413)
     content = await file.read(limit + 1)
     if len(content) > limit:
-        raise HTTPException(status_code=413, detail=UPLOAD_SIZE_ERROR)
+        raise HTTPException(status_code=413)
     return content
 
 

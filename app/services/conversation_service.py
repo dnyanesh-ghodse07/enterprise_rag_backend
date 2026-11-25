@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
+from app.core.exceptions import NotFoundError
 from app.core.llm.base import LLMMessage
 from app.models.conversation import Conversation, Message
 
@@ -181,7 +182,7 @@ class ConversationService:
         conversation = result.scalar_one_or_none()
         
         if not conversation:
-            return []
+            raise NotFoundError("Conversation", conversation_id)
         
         return [
             {

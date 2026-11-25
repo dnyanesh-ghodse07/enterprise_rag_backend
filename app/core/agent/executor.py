@@ -23,6 +23,7 @@ from openai import AsyncOpenAI
 from app.config import get_settings
 from app.core.agent.guardrails import AgentGuardrails
 from app.core.agent.registry import ToolRegistry
+from app.core.exceptions import ExternalServiceError
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -161,14 +162,8 @@ class AgentExecutor:
                     temperature=0.1,
                     max_tokens=settings.llm_max_tokens,
                 )
-            except Exception as e:
-                logger.error(f"Agent LLM call failed: {e}")
-                steps.append(AgentStep(
-                    step_number=step_count,
-                    action="error",
-                    thought=f"LLM call failed: {str(e)}",
-                ))
-                break
+            except Exception as exc:
+                raise ExternalServiceError("AI service") from exc
             
             # Track usage
             usage = response.usage
@@ -366,9 +361,8 @@ class AgentExecutor:
                     temperature=0.1,
                     max_tokens=settings.llm_max_tokens,
                 )
-            except Exception as e:
-                yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
-                break
+            except Exception as exc:
+                raise ExternalServiceError("AI service") from exc
             
             if response.usage:
                 total_tokens += response.usage.total_tokens

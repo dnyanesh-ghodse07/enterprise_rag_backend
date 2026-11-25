@@ -5,17 +5,18 @@ from datetime import UTC, datetime
 import httpx
 from asyncpg import PostgresError
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.errors import error_response
 from app.config import get_settings
 from app.core.database import engine
 from app.core.exceptions import ExternalServiceError
 from app.core.storage import get_storage
 from app.middleware.rate_limit import RateLimiter
 from app.models.rate_limit import rate_limit_counters
-from app.schemas.common import HealthResponse
+from app.schemas.common import ErrorResponse, HealthResponse
 
 router = APIRouter()
 
@@ -74,11 +75,12 @@ async def health_check() -> HealthResponse:
             "description": "Application is ready to serve traffic",
         },
         503: {
-            "description": "Application is NOT ready (dependency check failed)",
+            "description": "A dependency is unavailable",
+            "model": ErrorResponse,
         }
     }
 )
-async def readiness_check(request: Request) -> JSONResponse:
+async def readiness_check(request: Request) -> HealthResponse | Response:
     """
     Readiness probe — checks all dependencies.
     
@@ -130,8 +132,6 @@ async def readiness_check(request: Request) -> JSONResponse:
         checks["storage"] = "unavailable"
 
     all_healthy = all(value == "connected" for value in checks.values())
-    status_code = 200 if all_healthy else 503
-    
     response = HealthResponse(
         status="healthy" if all_healthy else "degraded",
         version=settings.app_version,
@@ -139,11 +139,14 @@ async def readiness_check(request: Request) -> JSONResponse:
         timestamp=datetime.now(UTC),
         checks=checks,
     )
-    
-    return JSONResponse(
-        status_code=status_code,
-        content=response.model_dump(mode='json'),
-    )
+    if not all_healthy:
+        return error_response(
+            503,
+            code="SERVICE_NOT_READY",
+            message="A required service is unavailable. Please try again later.",
+            details=response.model_dump(mode="json"),
+        )
+    return response
     
 @router.get("/live", summary="Liveness check")
 async def liveness() -> dict:

@@ -1,19 +1,17 @@
 """Index PostgreSQL chunks for the current document version."""
 
-import logging
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.embeddings import EmbeddingService
+from app.core.exceptions import NotFoundError, ValidationError
 from app.core.pipeline.retry import PermanentError
 from app.core.processing.pipeline import ProcessingPipeline, Progress, lock_active_document
 from app.core.vector_store import QdrantService
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
-
-logger = logging.getLogger(__name__)
 
 
 class ChunkEmbeddingService:
@@ -30,7 +28,7 @@ class ChunkEmbeddingService:
         try:
             document = await lock_active_document(self.db, document_id, tenant_id)
             if document is None:
-                raise PermanentError("Document not found")
+                raise NotFoundError("Document", document_id)
             if extract:
                 result = await self.process_and_index(document)
             else:
@@ -38,11 +36,10 @@ class ChunkEmbeddingService:
             await self.db.commit()
         except PermanentError as exc:
             await self.db.rollback()
-            return {"success": False, "error": str(exc)}
+            raise ValidationError(str(exc)) from exc
         except Exception:
             await self.db.rollback()
-            logger.exception("Failed to index document %s", document_id)
-            return {"success": False, "error": "Document indexing failed"}
+            raise
         return result
 
     async def process_and_index(self, document: Document, progress: Progress | None = None) -> dict:

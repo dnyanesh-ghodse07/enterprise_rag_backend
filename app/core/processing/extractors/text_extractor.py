@@ -70,7 +70,7 @@ class TextExtractor(BaseExtractor):
             return ExtractionResult(
                 text="",
                 success=False,
-                error=f"Text extraction failed: {str(e)}",
+                error="Could not read the text file. Check its format and upload a new version.",
             )
     
     def _decode_content(self, content: bytes) -> str:

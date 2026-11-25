@@ -8,6 +8,7 @@ Brings together:
 - Guardrails (safety)
 """
 
+import json
 import logging
 from typing import AsyncIterator
 from uuid import UUID
@@ -139,19 +140,18 @@ class AgentService:
         ]
         
         full_answer = []
+        done_event = None
         
         async for event in executor.run_stream(question, chat_history):
+            if event.startswith('data: {"type": "done"'):
+                done_event = event
+                continue
             yield event
             
             # Capture answer tokens for saving
-            if '"type": "token"' in event:
-                import json
-                try:
-                    data = json.loads(event.replace("data: ", "").strip())
-                    if data.get("type") == "token":
-                        full_answer.append(data.get("content", ""))
-                except Exception:
-                    pass
+            if event.startswith('data: {"type": "token"'):
+                data = json.loads(event.removeprefix("data: "))
+                full_answer.append(data["content"])
         
         # Save to conversation
         answer_text = "".join(full_answer)
@@ -164,3 +164,5 @@ class AgentService:
                 content=answer_text, model_used="gpt-4o (agent)",
             )
             await self.db.commit()
+        if done_event is not None:
+            yield done_event

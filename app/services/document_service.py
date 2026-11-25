@@ -74,9 +74,8 @@ class DocumentService:
             await self.db.rollback()
             if isinstance(exc, ExternalServiceError):
                 raise
-            raise ValidationError(
-                message=f"Failed to store file: {exc}",
-                details={"field": "file"},
+            raise ExternalServiceError(
+                "document storage", "Could not store the file", details={"field": "file"}
             ) from exc
 
     async def _commit_upload(self, storage_key: str) -> None:

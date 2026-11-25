@@ -8,8 +8,8 @@ from uuid import UUID
 
 from fastapi import HTTPException, Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import JSONResponse
 
+from app.api.errors import error_response
 from app.config import get_settings
 from app.core.rate_limit_store import PostgresRateLimitStore, RateLimitUnavailable
 
@@ -17,6 +17,7 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 DAILY_QUERY_IP_LIMIT = 10
 SECONDS_PER_DAY = 24 * 60 * 60
+UNAVAILABLE_MESSAGE = "Rate limiting is temporarily unavailable. Please try again later."
 
 
 class RateLimiter:
@@ -58,16 +59,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
         except RateLimitUnavailable:
             logger.exception("Shared rate limiter unavailable")
-            return JSONResponse(status_code=503, content={"detail": "Rate limiter unavailable"})
+            return error_response(503, message=UNAVAILABLE_MESSAGE)
         if retry_after is None:
             return await call_next(request)
 
-        return JSONResponse(
-            status_code=429,
-            content={
-                "detail": "Rate limit exceeded. Please slow down.",
-                "retry_after_seconds": retry_after,
-            },
+        return error_response(
+            429,
+            details={"retry_after_seconds": retry_after},
             headers={"Retry-After": str(retry_after)},
         )
 
@@ -84,7 +82,7 @@ async def check_tenant_limit(request: Request, tenant_id: UUID, *, upload: bool 
         str(tenant_id),
         limit,
         window,
-        detail="Tenant rate limit exceeded. Please slow down.",
+        detail="Your organization reached its rate limit. Wait before retrying.",
     )
 
 
@@ -110,7 +108,7 @@ async def check_daily_query_ip_limit(request: Request) -> None:
         client_ip,
         DAILY_QUERY_IP_LIMIT,
         SECONDS_PER_DAY,
-        detail=f"Daily limit of {DAILY_QUERY_IP_LIMIT} queries reached.",
+        detail=f"Daily limit of {DAILY_QUERY_IP_LIMIT} queries reached. Wait before retrying.",
     )
 
 
@@ -128,7 +126,7 @@ async def _enforce_limit(
         retry_after = await limiter.consume(bucket, identity, limit, window)
     except RateLimitUnavailable as exc:
         logger.exception("Shared rate limiter unavailable")
-        raise HTTPException(status_code=503, detail="Rate limiter unavailable") from exc
+        raise HTTPException(status_code=503, detail=UNAVAILABLE_MESSAGE) from exc
     if retry_after is not None:
         raise HTTPException(
             status_code=429,

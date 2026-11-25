@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, limit_user_work
+from app.api.errors import stream_with_errors
 from app.core.database import get_session
 from app.middleware.rate_limit import check_daily_query_ip_limit
 from app.schemas.chat import ChatRequest, ConversationListItem
@@ -89,12 +90,14 @@ async def ask_question(
     if request.stream:
         # ─── Streaming mode ──────────────────────────────────
         return StreamingResponse(
-            rag.ask_stream(
-                question=request.question,
-                user_id=user.id,
-                tenant_id=user.tenant_id,
-                conversation_id=request.conversation_id,
-                document_ids=request.document_ids,
+            stream_with_errors(
+                rag.ask_stream(
+                    question=request.question,
+                    user_id=user.id,
+                    tenant_id=user.tenant_id,
+                    conversation_id=request.conversation_id,
+                    document_ids=request.document_ids,
+                )
             ),
             media_type="text/event-stream",
             headers={

@@ -2,10 +2,9 @@
 
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
-from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-DETAIL = "File exceeds the upload size limit"
+from app.api.errors import error_response
 
 
 class UploadLimitMiddleware:
@@ -31,11 +30,15 @@ class UploadLimitMiddleware:
         if content_length is not None:
             try:
                 length = int(content_length)
+                if length < 0:
+                    raise ValueError
             except ValueError:
-                await JSONResponse({"detail": "Invalid Content-Length"}, 400)(scope, receive, send)
+                await error_response(
+                    400, message="Send a valid Content-Length header."
+                )(scope, receive, send)
                 return
             if length > self.body_limit:
-                await JSONResponse({"detail": DETAIL}, 413)(scope, receive, send)
+                await error_response(413)(scope, receive, send)
                 return
 
         received = 0
@@ -46,7 +49,7 @@ class UploadLimitMiddleware:
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > self.body_limit:
-                    raise HTTPException(status_code=413, detail=DETAIL)
+                    raise HTTPException(status_code=413)
             return message
 
         await self.app(scope, bounded_receive, send)

@@ -17,6 +17,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import NotFoundError
 from app.core.processing.pipeline import ProcessingPipeline
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
@@ -62,6 +63,16 @@ class ProcessingService:
             .order_by(DocumentChunk.chunk_index)
         )
         chunks = result.scalars().all()
+        if not chunks:
+            document = await self.db.scalar(
+                select(Document.id).where(
+                    Document.id == document_id,
+                    Document.tenant_id == tenant_id,
+                    Document.is_active.is_(True),
+                )
+            )
+            if document is None:
+                raise NotFoundError("Document", document_id)
         
         return [
             {
@@ -94,7 +105,7 @@ class ProcessingService:
         doc = result.scalar_one_or_none()
         
         if not doc:
-            return {"error": "Document not found"}
+            raise NotFoundError("Document", document_id)
         
         # Count chunks
         count_result = await self.db.execute(

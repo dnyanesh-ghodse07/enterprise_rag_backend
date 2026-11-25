@@ -49,7 +49,9 @@ async def test_rate_limit_resets_and_reports_time_remaining(monkeypatch, caplog)
         first_rejection = await client.get("/api/v1/auth/me")
         assert first_rejection.status_code == 429
         assert first_rejection.headers["Retry-After"] == "10"
-        assert first_rejection.json()["retry_after_seconds"] == 10
+        error = first_rejection.json()["error"]
+        assert error["code"] == "RATE_LIMIT_EXCEEDED"
+        assert error["details"]["retry_after_seconds"] == 10
 
         now = 119.9
         assert (await client.get("/")).headers["Retry-After"] == "1"
