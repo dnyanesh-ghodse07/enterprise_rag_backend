@@ -36,9 +36,10 @@ logger = logging.getLogger(__name__)
 class QueryPlan:
     """
     Execution plan for a query.
-    
+
     The router creates this plan, and the RAG service executes it.
     """
+
     original_query: str
     rewritten_query: str
     classification: QueryClassification
@@ -55,18 +56,18 @@ class QueryPlan:
 class QueryRouter:
     """
     Routes queries to the appropriate RAG strategy.
-    
+
     USAGE:
         router = QueryRouter()
         plan = await router.plan(query, chat_history)
         # Then execute the plan in the RAG service
     """
-    
+
     def __init__(self):
         self.rewriter = QueryRewriter()
         self.hyde_generator = HyDEGenerator()
         self.multi_query_gen = MultiQueryGenerator()
-    
+
     async def plan(
         self,
         query: str,
@@ -74,7 +75,7 @@ class QueryRouter:
     ) -> QueryPlan:
         """
         Analyze a query and create an execution plan.
-        
+
         Steps:
         1. Classify the query
         2. Decide which techniques to apply
@@ -84,12 +85,12 @@ class QueryRouter:
         """
         # ─── Step 1: Classify ─────────────────────────────────
         classification = classify_query(query)
-        
+
         logger.info(
             f"Query classified: type={classification.query_type.value}, "
             f"confidence={classification.confidence}"
         )
-        
+
         # ─── Step 2: Handle non-retrieval types ───────────────
         if classification.query_type == QueryType.CONVERSATIONAL:
             return QueryPlan(
@@ -99,7 +100,7 @@ class QueryRouter:
                 skip_retrieval=True,
                 direct_response=self._get_conversational_response(query),
             )
-        
+
         if classification.query_type == QueryType.META:
             return QueryPlan(
                 original_query=query,
@@ -108,10 +109,10 @@ class QueryRouter:
                 skip_retrieval=True,
                 # Meta queries handled by the RAG service via DB
             )
-        
+
         # ─── Step 3: Rewrite query ────────────────────────────
         rewritten = await self.rewriter.rewrite(query, chat_history)
-        
+
         # ─── Step 4: Build plan based on type ─────────────────
         plan = QueryPlan(
             original_query=query,
@@ -121,7 +122,7 @@ class QueryRouter:
             num_chunks=classification.suggested_chunks,
             temperature=classification.suggested_temperature,
         )
-        
+
         if classification.query_type == QueryType.ANALYTICAL:
             # Analytical: multi-query for broader coverage + compression
             plan.use_multi_query = True
@@ -130,7 +131,7 @@ class QueryRouter:
                 rewritten, num_queries=3
             )
             plan.search_queries = multi_queries
-        
+
         elif classification.query_type == QueryType.COMPARISON:
             # Comparison: multi-query for different entities
             plan.use_multi_query = True
@@ -138,25 +139,25 @@ class QueryRouter:
                 rewritten, num_queries=3
             )
             plan.search_queries = multi_queries
-        
+
         elif classification.query_type == QueryType.SUMMARIZATION:
             # Summary: broad retrieval, no compression (need full context)
             plan.num_chunks = 10
-        
+
         elif classification.query_type == QueryType.FACTUAL:
             # Factual: simple search, maybe HyDE for vague queries
             if len(query.split()) < 6:  # Short queries benefit from HyDE
                 plan.use_hyde = True
-        
+
         return plan
-    
+
     def _get_conversational_response(self, query: str) -> str:
         """Generate a friendly response for conversational queries."""
         query_lower = query.lower().strip()
-        
+
         if any(g in query_lower for g in ["hello", "hi", "hey"]):
             return (
-                "Hello! I'm Cognix AI, your knowledge assistant. "
+                "Hello! I'm Rio AI, your knowledge assistant. "
                 "I can help you find information in your documents. "
                 "What would you like to know?"
             )

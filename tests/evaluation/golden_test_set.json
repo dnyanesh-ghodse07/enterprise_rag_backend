@@ -1,104 +1,74 @@
 {
-    "version": "1.0",
-    "description": "Golden test set for Cognix RAG evaluation",
-    "created_at": "2024-01-15",
-    "test_cases": [
-        {
-            "id": "gt-001",
-            "category": "factual_lookup",
-            "difficulty": "easy",
-            "question": "What was Q4 2024 revenue?",
-            "expected_answer": "Q4 2024 revenue was $50 million.",
-            "key_facts": [
-                "$50 million",
-                "Q4 2024",
-                "revenue"
-            ],
-            "expected_source_documents": [
-                "Q4 Financial Report"
-            ],
-            "expected_source_pages": [
-                7
-            ],
-            "relevant_chunk_ids": [
-                "chunk_q4_revenue_1",
-                "chunk_q4_revenue_2"
-            ],
-            "notes": "Basic factual lookup. Should find directly."
-        },
-        {
-            "id": "gt-002",
-            "category": "factual_lookup",
-            "difficulty": "easy",
-            "question": "How many employees does the company have?",
-            "expected_answer": "The company has 1,200 employees.",
-            "key_facts": [
-                "1,200",
-                "employees"
-            ],
-            "expected_source_documents": [
-                "Annual Report 2024"
-            ],
-            "relevant_chunk_ids": [
-                "chunk_employee_count"
-            ],
-            "notes": "Simple number lookup."
-        },
-        {
-            "id": "gt-003",
-            "category": "comparison",
-            "difficulty": "medium",
-            "question": "Compare Q3 and Q4 revenue and calculate the growth rate.",
-            "expected_answer": "Q4 revenue was $50M compared to Q3's $48.5M, representing a 3.09% growth rate.",
-            "key_facts": [
-                "$50M",
-                "$48.5M",
-                "3.09%",
-                "growth"
-            ],
-            "expected_source_documents": [
-                "Q3 Financial Report",
-                "Q4 Financial Report"
-            ],
-            "relevant_chunk_ids": [
-                "chunk_q3_revenue",
-                "chunk_q4_revenue_1"
-            ],
-            "notes": "Requires multi-document retrieval and calculation."
-        },
-        {
-            "id": "gt-004",
-            "category": "synthesis",
-            "difficulty": "hard",
-            "question": "What are the top 3 strategic risks facing the company?",
-            "expected_answer": "The top strategic risks are: 1) Margin pressure from European expansion costs, 2) Increasing competition in the domestic market, 3) Regulatory uncertainty in key markets.",
-            "key_facts": [
-                "margin pressure",
-                "European expansion",
-                "competition",
-                "regulatory"
-            ],
-            "expected_source_documents": [
-                "Annual Strategy Document",
-                "Risk Assessment Report"
-            ],
-            "relevant_chunk_ids": [
-                "chunk_risk_1",
-                "chunk_risk_2",
-                "chunk_risk_3"
-            ],
-            "notes": "Requires synthesis across multiple sources and judgment."
-        },
-        {
-            "id": "gt-005",
-            "category": "unanswerable",
-            "difficulty": "medium",
-            "question": "What will Q1 2025 revenue be?",
-            "expected_answer": "I don't have enough information to predict Q1 2025 revenue. The available documents only contain historical data.",
-            "key_facts": [],
-            "expected_source_documents": [],
-            "relevant_chunk_ids": [],
-            "notes": "The AI should NOT hallucinate a prediction. It should acknowledge the limitation."
-        }
-    ]
+  "version": "1.0",
+  "description": "Golden test set for Rio AI RAG evaluation",
+  "created_at": "2024-01-15",
+  "test_cases": [
+    {
+      "id": "gt-001",
+      "category": "factual_lookup",
+      "difficulty": "easy",
+      "question": "What was Q4 2024 revenue?",
+      "expected_answer": "Q4 2024 revenue was $50 million.",
+      "key_facts": ["$50 million", "Q4 2024", "revenue"],
+      "expected_source_documents": ["Q4 Financial Report"],
+      "expected_source_pages": [7],
+      "relevant_chunk_ids": ["chunk_q4_revenue_1", "chunk_q4_revenue_2"],
+      "notes": "Basic factual lookup. Should find directly."
+    },
+    {
+      "id": "gt-002",
+      "category": "factual_lookup",
+      "difficulty": "easy",
+      "question": "How many employees does the company have?",
+      "expected_answer": "The company has 1,200 employees.",
+      "key_facts": ["1,200", "employees"],
+      "expected_source_documents": ["Annual Report 2024"],
+      "relevant_chunk_ids": ["chunk_employee_count"],
+      "notes": "Simple number lookup."
+    },
+    {
+      "id": "gt-003",
+      "category": "comparison",
+      "difficulty": "medium",
+      "question": "Compare Q3 and Q4 revenue and calculate the growth rate.",
+      "expected_answer": "Q4 revenue was $50M compared to Q3's $48.5M, representing a 3.09% growth rate.",
+      "key_facts": ["$50M", "$48.5M", "3.09%", "growth"],
+      "expected_source_documents": [
+        "Q3 Financial Report",
+        "Q4 Financial Report"
+      ],
+      "relevant_chunk_ids": ["chunk_q3_revenue", "chunk_q4_revenue_1"],
+      "notes": "Requires multi-document retrieval and calculation."
+    },
+    {
+      "id": "gt-004",
+      "category": "synthesis",
+      "difficulty": "hard",
+      "question": "What are the top 3 strategic risks facing the company?",
+      "expected_answer": "The top strategic risks are: 1) Margin pressure from European expansion costs, 2) Increasing competition in the domestic market, 3) Regulatory uncertainty in key markets.",
+      "key_facts": [
+        "margin pressure",
+        "European expansion",
+        "competition",
+        "regulatory"
+      ],
+      "expected_source_documents": [
+        "Annual Strategy Document",
+        "Risk Assessment Report"
+      ],
+      "relevant_chunk_ids": ["chunk_risk_1", "chunk_risk_2", "chunk_risk_3"],
+      "notes": "Requires synthesis across multiple sources and judgment."
+    },
+    {
+      "id": "gt-005",
+      "category": "unanswerable",
+      "difficulty": "medium",
+      "question": "What will Q1 2025 revenue be?",
+      "expected_answer": "I don't have enough information to predict Q1 2025 revenue. The available documents only contain historical data.",
+      "key_facts": [],
+      "expected_source_documents": [],
+      "relevant_chunk_ids": [],
+      "notes": "The AI should NOT hallucinate a prediction. It should acknowledge the limitation."
+    }
+  ]
 }

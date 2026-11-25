@@ -26,7 +26,7 @@ router = APIRouter()
     "/ask",
     dependencies=[Depends(limit_user_work)],
     response_model=AgentResponse,
-    summary="Ask the Cognix Agent",
+    summary="Ask the Rio Agent",
     description=(
         "Ask a question using the AI agent. The agent can use tools "
         "to search documents, perform calculations, compare data, "
@@ -36,7 +36,9 @@ router = APIRouter()
         200: {
             "description": "Agent execution result with trace, or SSE stream if stream=true",
             "content": {
-                "application/json": {"schema": {"$ref": "#/components/schemas/AgentResponse"}},
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/AgentResponse"}
+                },
                 "text/event-stream": {"schema": {"type": "string"}},
             },
         }
@@ -50,13 +52,13 @@ async def agent_ask(
 ) -> AgentResponse | StreamingResponse:
     """
     Ask the agent a question.
-    
+
     The agent will:
     1. Analyze the question
     2. Decide which tools to use
     3. Execute a multi-step reasoning chain
     4. Return the answer with full execution trace
-    
+
     STREAMING:
     Set stream=true for real-time tool execution visibility:
       data: {"type": "step_start", "step": 1}
@@ -67,7 +69,7 @@ async def agent_ask(
     """
     await check_daily_query_ip_limit(http_request)
     service = AgentService(db)
-    
+
     if request.stream:
         return StreamingResponse(
             stream_with_errors(
@@ -85,7 +87,7 @@ async def agent_ask(
                 "X-Accel-Buffering": "no",
             },
         )
-    
+
     result = await service.run(
         question=request.question,
         user_id=user.id,

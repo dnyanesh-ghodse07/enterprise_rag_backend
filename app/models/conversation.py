@@ -23,9 +23,10 @@ from app.models.base import BaseModel
 
 
 class Conversation(BaseModel):
-    """A conversation (chat session) between a user and Cognix AI."""
+    """A conversation (chat session) between a user and Rio AI."""
+
     __tablename__ = "conversations"
-    
+
     # ─── Owner ────────────────────────────────────────────────
     user_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -37,7 +38,7 @@ class Conversation(BaseModel):
         nullable=False,
         index=True,
     )
-    
+
     # ─── Metadata ─────────────────────────────────────────────
     title: Mapped[str] = mapped_column(
         String(500),
@@ -50,7 +51,7 @@ class Conversation(BaseModel):
         default=0,
         comment="Total messages in this conversation",
     )
-    
+
     # ─── Relationships ────────────────────────────────────────
     messages: Mapped[list["Message"]] = relationship(
         "Message",
@@ -58,22 +59,23 @@ class Conversation(BaseModel):
         cascade="all, delete-orphan",
         order_by="Message.created_at",
     )
-    
+
     def __repr__(self) -> str:
         return f"<Conversation(id={self.id}, title='{self.title}')>"
 
 
 class Message(BaseModel):
     """A single message within a conversation."""
+
     __tablename__ = "messages"
-    
+
     # ─── Parent Conversation ──────────────────────────────────
     conversation_id: Mapped[UUID] = mapped_column(
         ForeignKey("conversations.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
-    
+
     # ─── Content ──────────────────────────────────────────────
     role: Mapped[str] = mapped_column(
         String(20),
@@ -85,14 +87,14 @@ class Message(BaseModel):
         nullable=False,
         comment="Message text content",
     )
-    
+
     # ─── Metadata ─────────────────────────────────────────────
     token_count: Mapped[int] = mapped_column(
         Integer,
         default=0,
         comment="Number of tokens in this message",
     )
-    
+
     # ─── RAG Metadata (for assistant messages) ────────────────
     sources_used: Mapped[int] = mapped_column(
         Integer,
@@ -104,13 +106,13 @@ class Message(BaseModel):
         nullable=True,
         comment="LLM model used for this response",
     )
-    
+
     # ─── Relationships ────────────────────────────────────────
     conversation: Mapped["Conversation"] = relationship(
         "Conversation",
         back_populates="messages",
     )
-    
+
     def __repr__(self) -> str:
         preview = self.content[:50] + "..." if len(self.content) > 50 else self.content
         return f"<Message(role={self.role}, '{preview}')>"

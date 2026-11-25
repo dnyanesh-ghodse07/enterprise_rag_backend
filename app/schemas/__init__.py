@@ -1,4 +1,4 @@
-"""Pydantic schemas for Cognix."""
+"""Pydantic schemas for Rio."""
 
 from app.schemas.agent import (
     AgentMetadata,
@@ -15,4 +15,3 @@ __all__ = [
     "ToolInfoSchema",
     "ToolParameterSchema",
 ]
-

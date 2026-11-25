@@ -48,7 +48,9 @@ async def lifespan(app: FastAPI):
         await job_queue.start(async_session_factory)
         rate_limiter: RateLimiter = app.state.rate_limiter
         if rate_limiter.store is not None:
-            cleanup = create_task(rate_limiter.store.prune_periodically(), name="rate-limit-cleanup")
+            cleanup = create_task(
+                rate_limiter.store.prune_periodically(), name="rate-limit-cleanup"
+            )
         yield
     finally:
         if cleanup is not None:
@@ -76,7 +78,9 @@ def create_app() -> FastAPI:
         store = PostgresRateLimitStore(engine)
     app.state.rate_limiter = RateLimiter(store)
     app.add_middleware(
-        UploadLimitMiddleware, prefix=settings.api_prefix, file_limit=settings.max_upload_size_bytes
+        UploadLimitMiddleware,
+        prefix=settings.api_prefix,
+        file_limit=settings.max_upload_size_bytes,
     )
     app.add_middleware(RateLimitMiddleware)
     app.add_middleware(ApiErrorMiddleware)
@@ -93,7 +97,7 @@ def create_app() -> FastAPI:
 
     @app.get("/")
     async def root() -> dict[str, str]:
-        return {"message": "Welcome to the Cognix API", "docs": "/docs"}
+        return {"message": "Welcome to the Rio AI API", "docs": "/docs"}
 
     app.include_router(api_router, prefix=settings.api_prefix)
     return app
