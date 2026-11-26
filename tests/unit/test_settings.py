@@ -20,6 +20,7 @@ def isolated_settings(monkeypatch, tmp_path):
         "CLUSTER",
         "LOG_LEVEL",
         "DATABASE_URL",
+        "DAILY_QUERY_IP_LIMIT_ENABLED",
         "FASTAPICLOUD_DEPLOYMENT_ID",
         "STORAGE_BACKEND",
         "S3_BUCKET_NAME",
@@ -60,6 +61,20 @@ def test_deployment_ignores_local_dotenv(monkeypatch, tmp_path):
     with pytest.raises(ValidationError, match="OPENAI_API_KEY must be set"):
         config.get_settings()
     assert config.get_settings("testing").openai_api_key == ""
+
+
+@pytest.mark.parametrize(
+    ("environment", "enabled"),
+    [("local", False), ("development", True), ("staging", True), ("production", True)],
+)
+def test_daily_query_ip_limit_default_by_environment(monkeypatch, environment, enabled):
+    monkeypatch.setenv("APP_ENV", environment)
+    monkeypatch.setenv("SECRET_KEY", "example-signing-key-1234567890abcdef")
+    monkeypatch.setenv("OPENAI_API_KEY", "example-key")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:password@db.example.com/cognix")
+    monkeypatch.setenv("QDRANT_URL", "https://vectors.example.com")
+
+    assert config.get_settings().daily_query_ip_limit_enabled is enabled
 
 
 def test_unknown_environment_fails_fast(monkeypatch):

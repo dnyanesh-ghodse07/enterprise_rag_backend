@@ -286,6 +286,7 @@ class LocalSettings(Settings):
     debug: bool = Field(default=True, validation_alias="COGNIX_DEBUG")
     log_level: str = "DEBUG"
     log_format: str = "text"
+    daily_query_ip_limit_enabled: bool = False
     rate_limit_requests_per_minute: int = Field(
         default=300, gt=0,
         validation_alias=AliasChoices("rate_limit_requests_per_minute", "rate_limit_per_minute"),
