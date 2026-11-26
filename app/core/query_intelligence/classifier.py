@@ -72,7 +72,7 @@ COMPARISON_PATTERNS = [
 ]
 
 SUMMARIZATION_PATTERNS = [
-    r"(summarize|summary|overview|key\s*points?|main\s*(points?|ideas?|findings?))",
+    r"(summarize|summarise|summary|overview|key\s*points?|main\s*(points?|ideas?|findings?))",
     r"(brief|short|quick)\s*(summary|overview|recap)",
     r"(what\s*are\s*the\s*(main|key|important))",
     r"(give\s*me\s*(a|an)?\s*(overview|summary|recap))",

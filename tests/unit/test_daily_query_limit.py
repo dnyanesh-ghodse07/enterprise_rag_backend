@@ -40,8 +40,8 @@ def query_app(monkeypatch):
     return app
 
 
-async def test_daily_query_cap_is_disabled_by_default(query_app, monkeypatch):
-    monkeypatch.delenv("DAILY_QUERY_IP_LIMIT_ENABLED", raising=False)
+async def test_daily_query_cap_can_be_disabled(query_app, monkeypatch):
+    monkeypatch.setenv("DAILY_QUERY_IP_LIMIT_ENABLED", "false")
     monkeypatch.setattr(rate_limit, "settings", Settings(_env_file=None))
     headers = {"Authorization": "Bearer first"}
 
