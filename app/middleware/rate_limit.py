@@ -15,9 +15,11 @@ from app.core.rate_limit_store import PostgresRateLimitStore, RateLimitUnavailab
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
-DAILY_QUERY_IP_LIMIT = 10
+DAILY_QUERY_IP_LIMIT = 15
 SECONDS_PER_DAY = 24 * 60 * 60
-UNAVAILABLE_MESSAGE = "Rate limiting is temporarily unavailable. Please try again later."
+UNAVAILABLE_MESSAGE = (
+    "Rate limiting is temporarily unavailable. Please try again later."
+)
 
 
 class RateLimiter:
@@ -25,7 +27,9 @@ class RateLimiter:
         self.store = store
         self._windows: dict[str, tuple[int, dict[str, int]]] = {}
 
-    async def consume(self, bucket: str, identity: str, limit: int, seconds: int) -> int | None:
+    async def consume(
+        self, bucket: str, identity: str, limit: int, seconds: int
+    ) -> int | None:
         if self.store is not None:
             count, retry_after = await self.store.increment(bucket, identity, seconds)
         else:
@@ -70,7 +74,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         )
 
 
-async def check_tenant_limit(request: Request, tenant_id: UUID, *, upload: bool = False) -> None:
+async def check_tenant_limit(
+    request: Request, tenant_id: UUID, *, upload: bool = False
+) -> None:
     bucket, limit, window = (
         ("upload", settings.rate_limit_uploads_per_hour, 3600)
         if upload
