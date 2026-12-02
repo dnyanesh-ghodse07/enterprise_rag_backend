@@ -437,6 +437,36 @@ class AuthService:
       "user_id": user.id
     })
 
+  async def issue_session(self, user: User) -> TokenResponse:
+    """
+    Create a new session (access + stored refresh token) for an already-flushed user.
+    Does NOT commit: the caller commits as part of its own transaction.
+    """
+    session_id = uuid4()
+    access_token = create_access_token(
+      user_id=user.id,
+      tenant_id=user.tenant_id,
+      role=user.role.value,
+      session_id=session_id,
+    )
+    refresh_token_str = create_refresh_token(user_id=user.id)
+    self.db.add(RefreshToken(
+      user_id=user.id,
+      session_id=session_id,
+      token_hash=hash_token(refresh_token_str),
+      expires_at=datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days),
+    ))
+    return TokenResponse(
+      access_token=access_token,
+      refresh_token=refresh_token_str,
+      token_type="bearer",
+      expires_in=settings.access_token_expire_minutes * 60,
+    )
+
+  async def revoke_all_sessions(self, user_id: UUID) -> None:
+    """Public wrapper used when an admin deactivates a member. Does not commit."""
+    await self._revoke_all_tokens_for_user(user_id)
+
   async def _revoke_all_tokens_for_user(self, user_id: UUID) -> None:
     """
     Revoke all refresh tokens for a user.

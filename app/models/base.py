@@ -47,6 +47,7 @@ class BaseModel(Base, TimestampMixin):
 from app.models.tenant import Tenant  # noqa: F401,E402
 from app.models.user import User  # noqa: F401,E402
 from app.models.refresh_token import RefreshToken  # noqa: F401,E402
+from app.models.invitation import Invitation  # noqa: F401,E402
 from app.models.collection import Collection  # noqa: F401,E402
 from app.models.document import Document  # noqa: F401,E402
 from app.models.document_version import DocumentVersion  # noqa: F401,E402
