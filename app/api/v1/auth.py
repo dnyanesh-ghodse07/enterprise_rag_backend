@@ -7,6 +7,8 @@ ENDPOINTS:
   POST /api/v1/auth/refresh   → Exchange refresh token for new tokens
   POST /api/v1/auth/logout    → Revoke refresh token
   GET  /api/v1/auth/me        → Get current user info
+  POST /api/v1/auth/invitations/preview → Show who invited you (public, token in body)
+  POST /api/v1/auth/accept-invite       → Join a tenant via invitation (public)
 
 DESIGN PRINCIPLES:
 - Thin routes: validate input, call service, format output
@@ -29,7 +31,9 @@ from app.schemas.auth import (
     UserResponse,
     PasswordChange
 )
+from app.schemas.invitation import InvitationAccept, InvitationPreview, InvitationTokenBody
 from app.services.auth_service import AuthService
+from app.services.invitation_service import InvitationService
 
 router = APIRouter()
 
@@ -241,3 +245,41 @@ async def change_password(user: CurrentUser, data: PasswordChange, db: AsyncSess
         message='Password Changed Successfully !',
         description=''
     )
+
+
+@router.post(
+    "/invitations/preview",
+    response_model=InvitationPreview,
+    summary="Preview an invitation",
+    description=(
+        "Public. Returns the organization, email and role for a valid invitation token. "
+        "The token is sent in the body (not the URL) so it stays out of access logs."
+    ),
+    responses={400: {"description": "Invitation invalid, used, revoked or expired"}},
+)
+async def preview_invitation(
+    data: InvitationTokenBody,
+    db: AsyncSession = Depends(get_session),
+) -> InvitationPreview:
+    return await InvitationService(db).preview(data.token)
+
+
+@router.post(
+    "/accept-invite",
+    response_model=TokenResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Accept an invitation and join the organization",
+    description=(
+        "Public. Creates the user in the invitation's tenant with the invitation's role "
+        "and returns tokens, like /register."
+    ),
+    responses={
+        400: {"description": "Invitation invalid, used, revoked or expired"},
+        422: {"description": "Weak password or email already registered"},
+    },
+)
+async def accept_invitation(
+    data: InvitationAccept,
+    db: AsyncSession = Depends(get_session),
+) -> TokenResponse:
+    return await InvitationService(db).accept(data)

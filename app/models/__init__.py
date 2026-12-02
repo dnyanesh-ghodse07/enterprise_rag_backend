@@ -2,6 +2,7 @@ from app.models.base import Base, BaseModel, TimestampMixin
 from app.models.tenant import Tenant
 from app.models.user import User, UserRole
 from app.models.refresh_token import RefreshToken
+from app.models.invitation import Invitation
 from app.models.collection import Collection
 from app.models.document import Document, DocumentStatus
 from app.models.document_version import DocumentVersion
@@ -21,6 +22,7 @@ __all__ = [
     "UserRole",
     "UserRoles",
     "RefreshToken",
+    "Invitation",
     "Collection",
     "Document",
     "DocumentStatus",
