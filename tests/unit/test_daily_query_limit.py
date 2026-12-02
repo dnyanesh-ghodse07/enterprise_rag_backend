@@ -48,7 +48,7 @@ async def test_daily_query_cap_can_be_disabled(query_app, monkeypatch):
     async with AsyncClient(
         transport=ASGITransport(app=query_app), base_url="http://test"
     ) as client:
-        for _ in range(11):
+        for _ in range(rate_limit.DAILY_QUERY_IP_LIMIT + 1):
             response = await client.post(
                 "/api/v1/chat/ask", json={"question": "Example query"}, headers=headers
             )
@@ -74,7 +74,8 @@ async def test_daily_queries_share_an_ip_budget_and_reset_at_utc_midnight(query_
         assert (await client.post("/api/v1/chat/ask", json=question)).status_code == 401
         invalid = await client.post("/api/v1/chat/ask", json={}, headers=headers)
         assert invalid.status_code == 422
-        for _ in range(9):
+        # One slot is left for the second account's search below.
+        for _ in range(rate_limit.DAILY_QUERY_IP_LIMIT - 1):
             accepted = await client.post("/api/v1/chat/ask", json=question, headers=headers)
             assert accepted.status_code == 200
         search = await client.post(
