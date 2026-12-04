@@ -51,13 +51,27 @@ class QueryClassification:
 # ─── Rule-Based Classification ──────────────────────────────
 
 # Patterns for each query type (checked in order)
-CONVERSATIONAL_PATTERNS = [
-    r"^(hi|hello|hey|good\s*(morning|afternoon|evening))",
-    r"^(thanks|thank\s*you|thx|ty)",
-    r"^(bye|goodbye|see\s*you)",
-    r"^(how\s*are\s*you|what\'?s\s*up)",
-    r"^(ok|okay|sure|great|nice|cool|got\s*it)",
-]
+# Conversational messages skip retrieval, so the whole message must be small talk.
+# "hi" matches; "Hiring policy" and "Hi, what is the travel limit?" do not.
+_SMALL_TALK = (
+    r"(?:hi+|hello|hey+|good ?(?:morning|afternoon|evening)"
+    r"|thanks|thank you|thx|ty"
+    r"|bye|goodbye|see you"
+    r"|how are you|whats up"
+    r"|ok|okay|sure|great|nice|cool|got it)"
+)
+_SMALL_TALK_ENDING = r"(?:there|rio|ai|so much|very much|a lot|again|later|soon|today)"
+CONVERSATIONAL_MESSAGE = re.compile(
+    rf"{_SMALL_TALK}(?: (?:{_SMALL_TALK}|{_SMALL_TALK_ENDING}))*"
+)
+
+
+def _is_conversational(query_lower: str) -> bool:
+    """Return True only when the entire message is small talk."""
+    without_apostrophes = re.sub(r"['’]", "", query_lower)
+    words = re.sub(r"\W+", " ", without_apostrophes).strip()
+    return CONVERSATIONAL_MESSAGE.fullmatch(words) is not None
+
 
 META_PATTERNS = [
     r"(what|which|how many)\s*(documents?|files?|pages?)\s*(do|have|are)",
@@ -106,15 +120,14 @@ def classify_query(query: str) -> QueryClassification:
     query_lower = query.lower().strip()
     
     # Check each type in priority order
-    for pattern in CONVERSATIONAL_PATTERNS:
-        if re.search(pattern, query_lower):
-            return QueryClassification(
-                query_type=QueryType.CONVERSATIONAL,
-                confidence=0.95,
-                reasoning="Matched conversational pattern",
-                suggested_chunks=0,
-                suggested_temperature=0.7,
-            )
+    if _is_conversational(query_lower):
+        return QueryClassification(
+            query_type=QueryType.CONVERSATIONAL,
+            confidence=0.95,
+            reasoning="Whole message is conversational",
+            suggested_chunks=0,
+            suggested_temperature=0.7,
+        )
     
     for pattern in META_PATTERNS:
         if re.search(pattern, query_lower):
