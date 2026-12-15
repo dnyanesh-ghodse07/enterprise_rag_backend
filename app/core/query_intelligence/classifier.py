@@ -66,18 +66,40 @@ CONVERSATIONAL_MESSAGE = re.compile(
 )
 
 
-def _is_conversational(query_lower: str) -> bool:
-    """Return True only when the entire message is small talk."""
+# Meta messages are answered with the document list instead of a search, so the
+# whole message must ask for that list. "What documents do I have?" matches;
+# "What documents do I need for a visa?" does not.
+_DOCUMENTS = r"(?:documents?|docs?|files?)"
+_STORED = r"(?:uploaded|stored|available)"
+_LIBRARY = r"(?:in|on) (?:here|(?:my|our|the) (?:account|library|system|knowledge base))"
+_OWNED = rf"(?:all )?(?:of )?(?:(?:my|our|the) )?(?:{_STORED} )?{_DOCUMENTS}"
+_I_HAVE = r"(?:i|we) (?:have(?: (?:uploaded|stored|added))?|uploaded|stored|added)"
+META_MESSAGE = re.compile(
+    r"(?:(?:hi|hello|hey)(?: there| rio(?: ai)?)? )?"
+    r"(?:(?:can|could) you )?(?:please )?(?:"
+    # "What documents do I have?", "How many files are there?"
+    rf"(?:what|which|how many) {_DOCUMENTS}"
+    rf"(?: (?:do (?:i|we|you) have|have (?:i|we) (?:uploaded|stored|added)"
+    rf"|did (?:i|we) (?:upload|store|add)|are there|are))?"
+    # "Do I have any documents?"
+    rf"|do (?:i|we) have (?:any )?{_DOCUMENTS}"
+    # "What are my documents?"
+    rf"|what are {_OWNED}"
+    # "Tell me what documents I have"
+    rf"|tell me (?:what|which|how many) {_DOCUMENTS} {_I_HAVE}"
+    # "List all my documents", "Give me a list of the files I uploaded"
+    rf"|(?:(?:list|show)(?: me)?|(?:give|show) me (?:a|the) list of) {_OWNED}"
+    rf"(?: {_I_HAVE})?"
+    # "My documents", "available files"
+    rf"|(?:my|our|all) {_DOCUMENTS}|{_STORED} {_DOCUMENTS}"
+    rf")(?: {_STORED})?(?: {_LIBRARY})?(?: please)?"
+)
+
+
+def _normalize(query_lower: str) -> str:
+    """Reduce a message to words separated by single spaces."""
     without_apostrophes = re.sub(r"['’]", "", query_lower)
-    words = re.sub(r"\W+", " ", without_apostrophes).strip()
-    return CONVERSATIONAL_MESSAGE.fullmatch(words) is not None
-
-
-META_PATTERNS = [
-    r"(what|which|how many)\s*(documents?|files?|pages?)\s*(do|have|are)",
-    r"(list|show)\s*(my|all|the)?\s*(documents?|files?|collections?)",
-    r"(uploaded|stored|available)\s*(documents?|files?)",
-]
+    return re.sub(r"\W+", " ", without_apostrophes).strip()
 
 COMPARISON_PATTERNS = [
     r"(compare|contrast|versus|vs\.?|difference|differ)",
@@ -118,9 +140,10 @@ def classify_query(query: str) -> QueryClassification:
     Returns classification with confidence and recommendations.
     """
     query_lower = query.lower().strip()
+    words = _normalize(query_lower)
     
     # Check each type in priority order
-    if _is_conversational(query_lower):
+    if CONVERSATIONAL_MESSAGE.fullmatch(words):
         return QueryClassification(
             query_type=QueryType.CONVERSATIONAL,
             confidence=0.95,
@@ -129,15 +152,14 @@ def classify_query(query: str) -> QueryClassification:
             suggested_temperature=0.7,
         )
     
-    for pattern in META_PATTERNS:
-        if re.search(pattern, query_lower):
-            return QueryClassification(
-                query_type=QueryType.META,
-                confidence=0.90,
-                reasoning="Question about documents/system, not content",
-                suggested_chunks=0,
-                suggested_temperature=0.3,
-            )
+    if META_MESSAGE.fullmatch(words):
+        return QueryClassification(
+            query_type=QueryType.META,
+            confidence=0.90,
+            reasoning="Question about documents/system, not content",
+            suggested_chunks=0,
+            suggested_temperature=0.3,
+        )
     
     for pattern in COMPARISON_PATTERNS:
         if re.search(pattern, query_lower):

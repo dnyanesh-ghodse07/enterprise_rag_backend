@@ -25,13 +25,18 @@ from app.core.query_intelligence import (
     HyDEGenerator,
     QueryPlan,
     QueryRouter,
+    QueryType,
 )
 from app.core.vector_store.schemas import SearchResult
+from app.models.document import DocumentStatus
 from app.services.conversation_service import ConversationService
+from app.services.document_service import DocumentService
 from app.services.search_service import SearchService
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
+
+MAX_LISTED_DOCUMENTS = 50
 
 
 class RAGService:
@@ -101,8 +106,9 @@ class RAGService:
         )
         
         # ─── Step 3: Handle non-retrieval queries ─────────────
-        if plan.skip_retrieval and plan.direct_response:
-            # Conversational — respond directly
+        direct_response = await self._direct_response(plan, tenant_id)
+        if direct_response:
+            # Conversational or document list — respond directly
             await self.conversation_svc.add_message(
                 conversation=conversation,
                 role="user",
@@ -111,12 +117,12 @@ class RAGService:
             await self.conversation_svc.add_message(
                 conversation=conversation,
                 role="assistant",
-                content=plan.direct_response,
+                content=direct_response,
             )
             await self.db.commit()
             
             return {
-                "answer": plan.direct_response,
+                "answer": direct_response,
                 "conversation_id": str(conversation.id),
                 "sources": [],
                 "metadata": {
@@ -213,6 +219,35 @@ class RAGService:
             },
         }
     
+    async def _direct_response(
+        self, plan: QueryPlan, tenant_id: UUID
+    ) -> str | None:
+        """Return the answer for queries that need no retrieval, else None."""
+        if plan.classification.query_type == QueryType.META:
+            return await self._document_list_response(tenant_id)
+        return plan.direct_response
+
+    async def _document_list_response(self, tenant_id: UUID) -> str:
+        """List the tenant's active documents as Markdown, newest first."""
+        documents = await DocumentService(self.db).list_documents(
+            tenant_id=tenant_id, page_size=MAX_LISTED_DOCUMENTS
+        )
+        if not documents.items:
+            return "You don't have any documents yet. Upload one to get started."
+
+        noun = "document" if documents.total == 1 else "documents"
+        heading = f"You have {documents.total} {noun}"
+        if documents.total > len(documents.items):
+            heading += f". Here are the {len(documents.items)} most recent"
+
+        lines = []
+        for document in documents.items:
+            # Documents that are not ready cannot be searched yet
+            is_ready = document.status == DocumentStatus.READY.value
+            note = "" if is_ready else f" ({document.status})"
+            lines.append(f"- {document.title}{note}")
+        return f"{heading}:\n\n" + "\n".join(lines)
+
     async def _execute_retrieval(
         self,
         plan: QueryPlan,
@@ -288,17 +323,18 @@ class RAGService:
         yield f"data: {json.dumps({'type': 'plan', 'query_type': plan.classification.query_type.value, 'rewritten_query': plan.rewritten_query})}\n\n"
         
         # Handle non-retrieval queries
-        if plan.skip_retrieval and plan.direct_response:
+        direct_response = await self._direct_response(plan, tenant_id)
+        if direct_response:
             await self.conversation_svc.add_message(
                 conversation=conversation, role="user", content=question,
             )
             await self.conversation_svc.add_message(
                 conversation=conversation, role="assistant",
-                content=plan.direct_response,
+                content=direct_response,
             )
             await self.db.commit()
             
-            yield f"data: {json.dumps({'type': 'token', 'content': plan.direct_response})}\n\n"
+            yield f"data: {json.dumps({'type': 'token', 'content': direct_response})}\n\n"
             yield f"data: {json.dumps({'type': 'done', 'conversation_id': str(conversation.id)})}\n\n"
             return
         
