@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.agent.tools import Tool, ToolParameter
 from app.core.agent.registry import ToolRegistry
+from app.services.document_service import DocumentService
 from app.services.search_service import SearchService
 
 logger = logging.getLogger(__name__)
@@ -256,22 +257,14 @@ def create_tool_registry(db: AsyncSession, tenant_id: UUID) -> ToolRegistry:
     # ─── Tool 4: List Documents ───────────────────────────
     async def list_documents() -> str:
         """List all documents available in the knowledge base."""
-        from sqlalchemy import select
-        from app.models.document import Document
-
-        result = await db.execute(
-            select(Document)
-            .where(Document.tenant_id == tenant_id)
-            .order_by(Document.created_at.desc())
-            .limit(50)
+        documents = await DocumentService(db).list_documents(
+            tenant_id=tenant_id, page_size=50
         )
-        docs = result.scalars().all()
-
-        if not docs:
+        if not documents.items:
             return "No documents have been uploaded yet."
 
         formatted = []
-        for doc in docs:
+        for doc in documents.items:
             size_mb = doc.file_size / (1024 * 1024) if doc.file_size else 0
             formatted.append(
                 f"• {doc.title or doc.filename} "
@@ -279,7 +272,10 @@ def create_tool_registry(db: AsyncSession, tenant_id: UUID) -> ToolRegistry:
                 f"v{doc.current_version})"
             )
 
-        return f"Available documents ({len(docs)}):\n" + "\n".join(formatted)
+        count = str(documents.total)
+        if documents.total > len(documents.items):
+            count += f", showing the {len(documents.items)} most recent"
+        return f"Available documents ({count}):\n" + "\n".join(formatted)
 
     registry.register(
         Tool(
