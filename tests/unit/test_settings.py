@@ -13,7 +13,7 @@ def isolated_settings(monkeypatch, tmp_path):
     for name in (
         "APP_ENV",
         "ENVIRONMENT",
-        "COGNIX_DEBUG",
+        "RIOAI_DEBUG",
         "OPENAI_API_KEY",
         "QDRANT_URL",
         "QDRANT_CLUSTER",
@@ -53,7 +53,7 @@ def test_local_dotenv_precedence_and_legacy_qdrant_alias(monkeypatch, tmp_path):
 
 
 def test_deployment_ignores_local_dotenv(monkeypatch, tmp_path):
-    (tmp_path / ".env").write_text("OPENAI_API_KEY=local-key\nCOGNIX_DEBUG=true\n")
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=local-key\nRIOAI_DEBUG=true\n")
     (tmp_path / ".env.production").write_text("OPENAI_API_KEY=file-key\n")
     monkeypatch.setenv("APP_ENV", "prod")
     monkeypatch.setenv("SECRET_KEY", "a6fddbecc39c0c84bf89cc11cbfe2c42")

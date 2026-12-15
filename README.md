@@ -1,8 +1,8 @@
-# Cognix Backend
+# Rio AI Backend
 
-FastAPI backend for Cognix authentication, document ingestion, vector search, chat, and agents.
+FastAPI backend for Rio AI authentication, document ingestion, vector search, chat, and agents.
 
-[Quickstart for local and deployed Cognix](RUN_COGNIX.md)
+[Quickstart for local and deployed Rio AI](RUN_RIOAI.md)
 
 ## Local development
 
@@ -58,15 +58,15 @@ Use `.env` as your local override file. Use `.env.local` when you need a second,
 
 If the local API and a deployment share a Neon database, configure both to use the same document bucket with `STORAGE_BACKEND=s3`. The database holds document metadata and object keys. The configured storage backend holds the file bytes.
 
-`APP_ENV` selects the environment from the process, with legacy process `ENVIRONMENT` as a fallback. If you customized `DEBUG`, move that value to `COGNIX_DEBUG`. Use `QDRANT_URL` for a full local or managed endpoint. Existing `QDRANT_CLUSTER` and `CLUSTER` values are accepted. `ALLOWED_ORIGINS` is a JSON array, for example `["https://app.example.com"]`. CORS origins are empty by default in deployed environments.
+`APP_ENV` selects the environment from the process, with legacy process `ENVIRONMENT` as a fallback. If you customized `DEBUG`, move that value to `RIOAI_DEBUG`. Use `QDRANT_URL` for a full local or managed endpoint. Existing `QDRANT_CLUSTER` and `CLUSTER` values are accepted. `ALLOWED_ORIGINS` is a JSON array, for example `["https://app.example.com"]`. CORS origins are empty by default in deployed environments.
 
 ## Deploying
 
 ### FastAPI Cloud with Neon Postgres and Object Storage
 
-FastAPI Cloud builds Cognix on Python 3.14, as pinned in `pyproject.toml`. This matches local development, CI, and the Docker image. [FastAPI Cloud Python version selection](https://fastapicloud.com/docs/builds-and-deployments/install-dependencies/)
+FastAPI Cloud builds Rio AI on Python 3.14, as pinned in `pyproject.toml`. This matches local development, CI, and the Docker image. [FastAPI Cloud Python version selection](https://fastapicloud.com/docs/builds-and-deployments/install-dependencies/)
 
-1. Use `enterprise-rag-files` as the private document bucket on the same Neon branch as the Cognix database. Set `S3_BUCKET_NAME=enterprise-rag-files`. Copy the branch's S3 endpoint and region into `AWS_ENDPOINT_URL_S3` and `AWS_REGION`. Use the branch credential's access key ID and S3 secret for `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. The credential needs `storage:write` for document uploads. Cognix authorizes callers before streaming document downloads. [Neon bucket access](https://neon.com/docs/storage/buckets#access-levels) · [Neon storage credentials](https://neon.com/docs/storage/authentication)
+1. Use `enterprise-rag-files` as the private document bucket on the same Neon branch as the Rio AI database. Set `S3_BUCKET_NAME=enterprise-rag-files`. Copy the branch's S3 endpoint and region into `AWS_ENDPOINT_URL_S3` and `AWS_REGION`. Use the branch credential's access key ID and S3 secret for `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. The credential needs `storage:write` for document uploads. Rio AI authorizes callers before streaming document downloads. [Neon bucket access](https://neon.com/docs/storage/buckets#access-levels) · [Neon storage credentials](https://neon.com/docs/storage/authentication)
 
    Reserve `enterprise-rag-media` for public assets such as profile pictures. The current user API has no profile-picture upload route. [Neon public bucket access](https://neon.com/docs/storage/buckets#access-levels)
 2. Reuse your **Qdrant Cloud Free Tier** cluster for vector search. Set `QDRANT_URL` to the cluster's HTTPS REST endpoint, for example `https://<cluster-id>.<region>.<provider>.cloud.qdrant.io:6333`. Set `QDRANT_API_KEY` to a **Database API key** with manage/write access for collection setup and document indexing. If development and a fresh production database share the cluster, give production its own `QDRANT_COLLECTION_NAME`. Check that the cluster is running before deploying. Qdrant suspends free clusters after a week of inactivity. [Qdrant Cloud connection guide](https://qdrant.tech/documentation/cloud/cluster-access/) · [Qdrant Free Tier](https://qdrant.tech/documentation/cloud/create-cluster/#free-clusters)
@@ -77,10 +77,10 @@ FastAPI Cloud builds Cognix on Python 3.14, as pinned in `pyproject.toml`. This 
    ```bash
    uv sync --locked --no-dev
    uv run --locked --no-dev fastapi login
-   uv run --locked --no-dev fastapi cloud apps create --name cognix --link
+   uv run --locked --no-dev fastapi cloud apps create --name rioai --link
    ```
 
-4. In the FastAPI Cloud app's **Environment Variables**, fill in [.env.deploy.example](.env.deploy.example). Mark `DATABASE_URL`, `QDRANT_API_KEY`, `SECRET_KEY`, `OPENAI_API_KEY`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` as secrets. For `DATABASE_URL`, paste the Neon connection string or use the Neon integration. Cognix verifies Neon's TLS certificate and hostname. Set `ALLOWED_ORIGINS` to a JSON array of frontend origins, such as `["https://app.example.com"]`. Set the frontend's `VITE_API_URL` to `https://<your-api-domain>/api/v1`. [Cloud environment variables](https://fastapicloud.com/docs/builds-and-deployments/environment-variables/) · [Neon integration](https://fastapicloud.com/docs/integrations/neon-integration/)
+4. In the FastAPI Cloud app's **Environment Variables**, fill in [.env.deploy.example](.env.deploy.example). Mark `DATABASE_URL`, `QDRANT_API_KEY`, `SECRET_KEY`, `OPENAI_API_KEY`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` as secrets. For `DATABASE_URL`, paste the Neon connection string or use the Neon integration. Rio AI verifies Neon's TLS certificate and hostname. Set `ALLOWED_ORIGINS` to a JSON array of frontend origins, such as `["https://app.example.com"]`. Set the frontend's `VITE_API_URL` to `https://<your-api-domain>/api/v1`. [Cloud environment variables](https://fastapicloud.com/docs/builds-and-deployments/environment-variables/) · [Neon integration](https://fastapicloud.com/docs/integrations/neon-integration/)
 
    Existing `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY`, and `S3_SECRET_KEY` settings take precedence over their `AWS_*` equivalents. If you already set these overrides, update them with the Neon values or remove them before switching to the `AWS_*` names.
 5. Run migrations once from your machine or a release job before deploying. This creates the table that shares rate-limit counters across API replicas. Supply `NEON_DIRECT_DATABASE_URL` as the **direct** connection string for the same Neon branch and database. `APP_ENV=development` keeps this command independent of local dotenv files and other production credentials. [Neon connection pooling](https://neon.com/docs/connect/connection-pooling) · [FastAPI Cloud database migrations](https://fastapicloud.com/docs/builds-and-deployments/database-migrations/)
@@ -103,9 +103,9 @@ When switching an existing installation to object storage, copy the original fil
 Build the same image for each environment and promote it after verification. For a new Docker deployment env file, copy `.env.deploy.example` to `.env.production` and fill in the values.
 
 ```bash
-docker build -t cognix-backend:local .
-docker run --rm --env-file .env.production cognix-backend:local alembic upgrade head
-docker run --rm --env-file .env.production -p 127.0.0.1:8000:8000 cognix-backend:local
+docker build -t rioai-backend:local .
+docker run --rm --env-file .env.production rioai-backend:local alembic upgrade head
+docker run --rm --env-file .env.production -p 127.0.0.1:8000:8000 rioai-backend:local
 ```
 
 The env file in this example is passed by Docker as process variables. In a deployed environment, configure the same variables through the platform's secret manager and runtime settings. Run Alembic once as a release job on the same image before starting the API. A failed migration should fail the release.
