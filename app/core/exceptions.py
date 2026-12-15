@@ -15,7 +15,7 @@ WHY A CUSTOM HIERARCHY:
   }
 
 EXCEPTION HIERARCHY:
-CognixError (base)
+RioAIError (base)
 ├── AuthenticationError (401)
 ├── AuthorizationError (403)
 ├── NotFoundError (404)
@@ -28,14 +28,14 @@ CognixError (base)
 from typing import Any
 
 
-class CognixError(Exception):
+class RioAIError(Exception):
     """
     Base exception for all application errors.
 
     Every custom exception inherits from this.
     This lets us catch ALL application errors in one handler:
 
-        except CognixError as e:
+        except RioAIError as e:
             return JSONResponse(status_code=e.status_code, ...)
     """
 
@@ -53,7 +53,7 @@ class CognixError(Exception):
         super().__init__(self.message)
 
 
-class AuthenticationError(CognixError):
+class AuthenticationError(RioAIError):
     """User is not authenticated (no token, invalid token, expired token)."""
 
     def __init__(
@@ -69,7 +69,7 @@ class AuthenticationError(CognixError):
         )
 
 
-class AuthorizationError(CognixError):
+class AuthorizationError(RioAIError):
     """User is authenticated but lacks permission for this action."""
 
     def __init__(
@@ -82,7 +82,7 @@ class AuthorizationError(CognixError):
         )
 
 
-class NotFoundError(CognixError):
+class NotFoundError(RioAIError):
     """Requested resource does not exist."""
 
     def __init__(
@@ -99,7 +99,7 @@ class NotFoundError(CognixError):
         )
 
 
-class ValidationError(CognixError):
+class ValidationError(RioAIError):
     """Request data is invalid."""
 
     def __init__(
@@ -113,7 +113,7 @@ class ValidationError(CognixError):
         )
 
 
-class RateLimitError(CognixError):
+class RateLimitError(RioAIError):
     """User has exceeded the rate limit."""
 
     def __init__(
@@ -129,7 +129,7 @@ class RateLimitError(CognixError):
         )
 
 
-class ExternalServiceError(CognixError):
+class ExternalServiceError(RioAIError):
     """An external service (OpenAI, Qdrant, etc.) is unavailable or returned an error."""
 
     def __init__(

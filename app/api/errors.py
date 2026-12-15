@@ -15,7 +15,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.core.exceptions import CognixError
+from app.core.exceptions import RioAIError
 from app.schemas.common import ErrorDetails, ErrorResponse
 
 logger = logging.getLogger(__name__)
@@ -86,7 +86,7 @@ def error_response(
 def _exception_payload(
     exc: Exception,
 ) -> tuple[int, dict[str, Any], Mapping[str, str] | None]:
-    if isinstance(exc, CognixError):
+    if isinstance(exc, RioAIError):
         if exc.status_code >= 500:
             logger.error("API operation failed (%s)", exc.code, exc_info=exc)
         payload = error_payload(
@@ -134,7 +134,7 @@ async def handle_validation_error(_request: Request, exc: RequestValidationError
 
 
 def register_error_handlers(app: FastAPI) -> None:
-    app.add_exception_handler(CognixError, handle_api_exception)
+    app.add_exception_handler(RioAIError, handle_api_exception)
     app.add_exception_handler(HTTPException, handle_api_exception)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
 

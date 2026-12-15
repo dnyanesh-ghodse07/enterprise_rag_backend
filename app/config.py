@@ -30,9 +30,9 @@ class Settings(BaseSettings):
     """
 
     # ─── Application ───────────────────────────────────────────────
-    app_name: str = "Cognix"
+    app_name: str = "Rio AI"
     app_version: str = "0.1.0"
-    debug: bool = Field(default=False, validation_alias="COGNIX_DEBUG")
+    debug: bool = Field(default=False, validation_alias="RIOAI_DEBUG")
     environment: EnvironmentType = EnvironmentType.LOCAL
 
     # ─── API ───────────────────────────────────────────────────────
@@ -268,7 +268,7 @@ class Settings(BaseSettings):
             return self
 
         if self.debug:
-            raise ValueError("COGNIX_DEBUG must be false in staging and production")
+            raise ValueError("RIOAI_DEBUG must be false in staging and production")
         if len(self.secret_key.strip()) < 32 or self.secret_key in {
             Settings.model_fields["secret_key"].default,
             "dev-secret-key-change-in-production",
@@ -284,7 +284,7 @@ class Settings(BaseSettings):
 
 
 class LocalSettings(Settings):
-    debug: bool = Field(default=True, validation_alias="COGNIX_DEBUG")
+    debug: bool = Field(default=True, validation_alias="RIOAI_DEBUG")
     log_level: str = "DEBUG"
     log_format: str = "text"
     daily_query_ip_limit_enabled: bool = False

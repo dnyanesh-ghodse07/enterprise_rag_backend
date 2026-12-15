@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core.exceptions import CognixError, NotFoundError, ValidationError
+from app.core.exceptions import NotFoundError, RioAIError, ValidationError
 from app.core.security import hash_password, hash_token
 from app.models import Invitation, User, UserRole
 from app.schemas.auth import TokenResponse
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 
-class InvalidInvitationError(CognixError):
+class InvalidInvitationError(RioAIError):
     """One generic error for unknown, expired, revoked or used tokens (no oracle)."""
 
     def __init__(self) -> None:

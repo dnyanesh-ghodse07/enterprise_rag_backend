@@ -1,4 +1,4 @@
-# Run Cognix Locally and Use the Deployed App
+# Run Rio AI Locally and Use the Deployed App
 
 Use separate backend settings and frontend API URLs for local development and production.
 
