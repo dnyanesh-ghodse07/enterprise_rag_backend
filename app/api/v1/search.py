@@ -45,19 +45,19 @@ async def search_documents(
 ) -> SearchResponse:
     """
     Search across all documents for the current tenant.
-    
+
     SEARCH MODES:
     - 'semantic': Vector similarity search (finds meaning, not just words)
     - 'keyword': Exact text matching (finds specific terms)
     - 'hybrid': Combines both for best results (recommended)
-    
+
     EXAMPLE:
     {
         "query": "What was Q4 revenue?",
         "limit": 5,
         "search_mode": "hybrid"
     }
-    
+
     RESPONSE:
     {
         "results": [
@@ -77,18 +77,20 @@ async def search_documents(
     """
     await check_daily_query_ip_limit(http_request)
     service = SearchService(db)
-    
+
     if request.search_mode == "keyword":
         results = await service.keyword_search(
             query=request.query,
             tenant_id=user.tenant_id,
             limit=request.limit,
+            document_ids=request.document_ids,
         )
     elif request.search_mode == "hybrid":
         results = await service.hybrid_search(
             query=request.query,
             tenant_id=user.tenant_id,
             limit=request.limit,
+            document_ids=request.document_ids,
         )
     else:  # semantic (default)
         results = await service.semantic_search(
@@ -98,7 +100,7 @@ async def search_documents(
             score_threshold=request.score_threshold,
             document_ids=request.document_ids,
         )
-    
+
     return SearchResponse(
         results=[
             SearchResultItem(
@@ -136,8 +138,8 @@ async def embed_document(
 ) -> dict:
     """
     Embed all chunks for a document and store in Qdrant.
-    
-    PREREQUISITE: Document must be processed first (Day 4).
+
+    PREREQUISITE: Document must be processed first .
     This endpoint generates vectors and stores them for search.
     """
     service = ChunkEmbeddingService(db)
@@ -165,7 +167,7 @@ async def process_and_embed(
     2. Chunk the text
     3. Embed chunks via OpenAI
     4. Store vectors in Qdrant
-    
+
     This is the one-call-does-it-all endpoint.
     """
     service = ChunkEmbeddingService(db)

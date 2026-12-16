@@ -13,6 +13,8 @@ UPGRADES FROM DAY 6:
 import json
 import logging
 import time
+from dataclasses import replace
+from itertools import chain, zip_longest
 from typing import AsyncIterator
 from uuid import UUID
 
@@ -37,6 +39,24 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 MAX_LISTED_DOCUMENTS = 50
+
+
+def _merge_by_rank(result_lists: list[list[SearchResult]]) -> list[SearchResult]:
+    """
+    Take results from each list in turn, keeping each chunk once.
+
+    Scores from different searches use different scales, so only positions
+    are compared. The merged position becomes the new score.
+    """
+    unique_results: dict[str, SearchResult] = {}
+    for result in chain.from_iterable(zip_longest(*result_lists)):
+        if result is not None:
+            unique_results.setdefault(result.chunk_id, result)
+
+    return [
+        replace(result, score=1 / position)
+        for position, result in enumerate(unique_results.values(), 1)
+    ]
 
 
 class RAGService:
@@ -145,16 +165,8 @@ class RAGService:
                 plan.rewritten_query, all_results
             )
         
-        # Deduplicate results by chunk_id
-        seen_ids = set()
-        unique_results = []
-        for r in all_results:
-            if r.chunk_id not in seen_ids:
-                seen_ids.add(r.chunk_id)
-                unique_results.append(r)
-        
         # Limit to planned chunk count
-        final_results = unique_results[:plan.num_chunks]
+        final_results = all_results[:plan.num_chunks]
         
         # ─── Step 6: Build prompt and generate ────────────────
         messages = self.prompt_builder.build(
@@ -258,11 +270,22 @@ class RAGService:
         Execute the retrieval strategy defined in the query plan.
         
         Supports:
-        - Standard single-query search
+        - Hybrid search (meaning and keywords) for each planned query
         - Multi-query search (union of multiple queries)
         - HyDE-enhanced search
+        
+        Returns unique chunks, best first.
         """
-        all_results: list[SearchResult] = []
+        result_lists: list[list[SearchResult]] = []
+        
+        for query in plan.search_queries:
+            results = await self.search.hybrid_search(
+                query=query,
+                tenant_id=tenant_id,
+                limit=plan.num_chunks,
+                document_ids=document_ids,
+            )
+            result_lists.append(results.results)
         
         if plan.use_hyde:
             # HyDE: embed hypothetical answer instead of question
@@ -276,22 +299,9 @@ class RAGService:
                 limit=plan.num_chunks,
                 document_ids=document_ids,
             )
-            all_results.extend(results.results)
+            result_lists.append(results.results)
         
-        # Search with each query
-        for query in plan.search_queries:
-            results = await self.search.semantic_search(
-                query=query,
-                tenant_id=tenant_id,
-                limit=plan.num_chunks,
-                document_ids=document_ids,
-            )
-            all_results.extend(results.results)
-        
-        # Sort all results by score (descending)
-        all_results.sort(key=lambda r: r.score, reverse=True)
-        
-        return all_results
+        return _merge_by_rank(result_lists)
     
     async def ask_stream(
         self,
@@ -348,15 +358,8 @@ class RAGService:
                 plan.rewritten_query, all_results
             )
         
-        # Deduplicate and limit
-        seen_ids = set()
-        final_results = []
-        for r in all_results:
-            if r.chunk_id not in seen_ids:
-                seen_ids.add(r.chunk_id)
-                final_results.append(r)
-            if len(final_results) >= plan.num_chunks:
-                break
+        # Limit to planned chunk count
+        final_results = all_results[:plan.num_chunks]
         
         # Send sources
         sources = [
