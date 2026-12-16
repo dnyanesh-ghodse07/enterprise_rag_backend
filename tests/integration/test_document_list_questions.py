@@ -59,6 +59,7 @@ def _assert_processed_by_database(metadata):
         "model": None,
         "query_type": "meta",
         "rewritten_query": None,
+        "search_type": None,
         "chunks_retrieved": 0,
         "multi_query_used": False,
         "hyde_used": False,
