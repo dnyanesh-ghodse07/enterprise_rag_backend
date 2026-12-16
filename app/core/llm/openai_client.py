@@ -42,6 +42,8 @@ class OpenAIClient(BaseLLMClient):
         """Initialize the OpenAI client."""
         self.client = AsyncOpenAI(api_key=settings.openai_api_key)
         self.model = model or settings.llm_model
+        # Model and token usage of the latest stream, set once it finishes
+        self.last_stream: LLMResponse | None = None
     
     async def generate(
         self,
@@ -100,7 +102,9 @@ class OpenAIClient(BaseLLMClient):
         5. Caller sends tokens to the client via SSE
         
         The async for loop receives chunks in real-time.
+        Token usage arrives in the last chunk and is kept in last_stream.
         """
+        self.last_stream = None
         try:
             stream = await self.client.chat.completions.create(
                 model=self.model,
@@ -112,11 +116,20 @@ class OpenAIClient(BaseLLMClient):
                 max_tokens=max_tokens,
                 top_p=settings.llm_top_p,
                 stream=True,
+                stream_options={"include_usage": True},
             )
             
             async for chunk in stream:
                 if chunk.choices and chunk.choices[0].delta.content:
                     yield chunk.choices[0].delta.content
+                if chunk.usage:
+                    self.last_stream = LLMResponse(
+                        content="",
+                        model=chunk.model,
+                        input_tokens=chunk.usage.prompt_tokens,
+                        output_tokens=chunk.usage.completion_tokens,
+                        total_tokens=chunk.usage.total_tokens,
+                    )
         
         except Exception as e:
             logger.error(f"OpenAI streaming failed: {e}")

@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from app.core.exceptions import ExternalServiceError
+from app.core.llm import LLMResponse
 from app.core.vector_store import SearchResult, SearchResults
 from app.models import Document
 from app.models.document_chunk import DocumentChunk
@@ -41,18 +42,11 @@ def vector_search(monkeypatch, test_user):
     async def _stream(**_options):
         yield "Answer"
 
+    answer = LLMResponse(
+        content="Answer", model="test", input_tokens=1000, output_tokens=100, total_tokens=1100
+    )
     llm = MagicMock(
-        generate=AsyncMock(
-            return_value=SimpleNamespace(
-                content="Answer",
-                model="test",
-                input_tokens=1,
-                output_tokens=1,
-                total_tokens=2,
-                cost_estimate=0.0,
-            )
-        ),
-        stream=_stream,
+        generate=AsyncMock(return_value=answer), stream=_stream, last_stream=answer
     )
     monkeypatch.setattr("app.core.llm.openai_client.AsyncOpenAI", MagicMock())
     monkeypatch.setattr("app.core.query_intelligence.hyde.EmbeddingService", lambda: embedder)
@@ -143,6 +137,86 @@ async def test_document_filter_reaches_both_searches(
     assert "Old Codes" not in titles
     for call in vector_search.await_args_list:
         assert call.kwargs["document_ids"] == [wanted.id]
+
+
+async def _metadata(client, headers, stream, question=QUESTION):
+    """Return the response metadata, from either response mode."""
+    response = await client.post(
+        "/api/v1/chat/ask", json={"question": question, "stream": stream}, headers=headers
+    )
+    assert response.status_code == 200
+    if not stream:
+        return response.json()["metadata"]
+    last_line = [line for line in response.text.splitlines() if line][-1]
+    event = json.loads(last_line.removeprefix("data: "))
+    assert event["type"] == "done"
+    return event["metadata"]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_metadata_summarizes_the_request(client, auth_headers, add_document, stream):
+    await add_document("Error Codes", "ERR-4021 means the payment timed out.")
+
+    metadata = await _metadata(client, auth_headers, stream)
+
+    assert metadata.pop("total_time_ms") > 0
+    assert metadata == {
+        "tokens": {"input": 1000, "output": 100, "total": 1100, "cost_estimate_usd": 0.0035},
+        "model": "test",
+        "query_type": "factual",
+        "rewritten_query": None,
+        "chunks_retrieved": 3,
+        "multi_query_used": False,
+        "hyde_used": True,
+        "compression_used": False,
+    }
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_metadata_does_not_report_a_failed_hyde(client, auth_headers, monkeypatch, stream):
+    failing_llm = MagicMock(generate=AsyncMock(side_effect=RuntimeError("down")))
+    monkeypatch.setattr(
+        "app.core.query_intelligence.hyde.OpenAIClient", lambda **_: failing_llm
+    )
+
+    metadata = await _metadata(client, auth_headers, stream)
+
+    assert metadata["hyde_used"] is False
+
+
+def _helper_llm(content):
+    return lambda **_: MagicMock(
+        generate=AsyncMock(return_value=SimpleNamespace(content=content))
+    )
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_metadata_reports_expansion_and_compression(
+    client, auth_headers, monkeypatch, stream
+):
+    package = "app.core.query_intelligence"
+    monkeypatch.setattr(f"{package}.multi_query.OpenAIClient", _helper_llm('["a", "b"]'))
+    monkeypatch.setattr(f"{package}.compressor.OpenAIClient", _helper_llm("NOT_RELEVANT"))
+
+    metadata = await _metadata(
+        client, auth_headers, stream, "Why did the payment service fail last week?"
+    )
+
+    assert metadata["multi_query_used"] is True
+    assert metadata["compression_used"] is True
+    assert metadata["hyde_used"] is False
+    assert metadata["chunks_retrieved"] == 0  # Compression removed every chunk
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_metadata_reports_the_rewritten_query(client, auth_headers, monkeypatch, stream):
+    monkeypatch.setattr(
+        "app.core.query_intelligence.rewriter.OpenAIClient", _helper_llm("What is ERR-4021?")
+    )
+
+    metadata = await _metadata(client, auth_headers, stream, "What is that error?")
+
+    assert metadata["rewritten_query"] == "What is ERR-4021?"
 
 
 async def test_hybrid_search_keeps_the_filter_when_embeddings_are_down(

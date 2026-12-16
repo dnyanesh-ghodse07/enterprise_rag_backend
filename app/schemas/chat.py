@@ -37,16 +37,29 @@ class SourceReference(BaseModel):
     relevance_score: float
 
 
+class TokenUsage(BaseModel):
+    """
+    Tokens used to generate the answer.
+
+    Excludes helper calls (rewrite, multi-query, HyDE, compression).
+    """
+    input: int = 0
+    output: int = 0
+    total: int = 0
+    cost_estimate_usd: float = 0.0
+
+
 class ChatMetadata(BaseModel):
-    """Metadata about the chat response."""
-    model: str
-    input_tokens: int
-    output_tokens: int
-    total_tokens: int
-    cost_estimate: float
-    search_time_ms: float
+    """How a question was answered, for tracing a request."""
+    tokens: TokenUsage = Field(default_factory=TokenUsage)
+    model: str | None = None  # None when no LLM answer was needed
+    query_type: str
+    rewritten_query: str | None = None  # None when the question was not changed
+    chunks_retrieved: int = 0  # Chunks given to the model
+    multi_query_used: bool = False
+    hyde_used: bool = False
+    compression_used: bool = False
     total_time_ms: float
-    chunks_retrieved: int
 
 
 class ChatResponse(BaseModel):

@@ -27,3 +27,5 @@ class SearchResults:
     query: str
     total_found: int
     search_time_ms: float = 0.0
+    search_type: str = "semantic"  # What ran: "semantic", "keyword" or "hybrid"
+    details: dict = field(default_factory=dict)  # Match counts for each search

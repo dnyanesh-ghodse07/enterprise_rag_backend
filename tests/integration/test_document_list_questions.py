@@ -52,6 +52,20 @@ def _document(title, tenant_id, **fields):
     )
 
 
+def _assert_processed_by_database(metadata):
+    assert metadata.pop("total_time_ms") >= 0
+    assert metadata == {
+        "tokens": {"input": 0, "output": 0, "total": 0, "cost_estimate_usd": 0.0},
+        "model": None,
+        "query_type": "meta",
+        "rewritten_query": None,
+        "chunks_retrieved": 0,
+        "multi_query_used": False,
+        "hyde_used": False,
+        "compression_used": False,
+    }
+
+
 async def _ask(client, headers, stream):
     """Return the answer and conversation ID from either response mode."""
     response = await client.post(
@@ -63,8 +77,7 @@ async def _ask(client, headers, stream):
     if not stream:
         body = response.json()
         assert body["sources"] == []
-        assert body["metadata"]["query_type"] == "meta"
-        assert body["metadata"]["retrieval_skipped"] is True
+        _assert_processed_by_database(body["metadata"])
         return body["answer"], body["conversation_id"]
 
     events = [
@@ -74,6 +87,7 @@ async def _ask(client, headers, stream):
     ]
     assert [event["type"] for event in events] == ["plan", "token", "done"]
     assert events[0]["query_type"] == "meta"
+    _assert_processed_by_database(events[2]["metadata"])
     return events[1]["content"], events[2]["conversation_id"]
 
 
