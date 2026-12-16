@@ -21,7 +21,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core.llm import OpenAIClient, PromptBuilder
+from app.core.llm import LLMResponse, OpenAIClient, PromptBuilder
 from app.core.query_intelligence import (
     ContextualCompressor,
     HyDEGenerator,
@@ -31,6 +31,7 @@ from app.core.query_intelligence import (
 )
 from app.core.vector_store.schemas import SearchResult
 from app.models.document import DocumentStatus
+from app.schemas.chat import ChatMetadata, TokenUsage
 from app.services.conversation_service import ConversationService
 from app.services.document_service import DocumentService
 from app.services.search_service import SearchService
@@ -145,9 +146,7 @@ class RAGService:
                 "answer": direct_response,
                 "conversation_id": str(conversation.id),
                 "sources": [],
-                "metadata": self._metadata(
-                    plan, start_time, retrieval_skipped=True
-                ),
+                "metadata": self._metadata(plan, conversation.id, start_time),
             }
         
         # ─── Step 4: Execute retrieval ────────────────────────
@@ -214,36 +213,48 @@ class RAGService:
             "conversation_id": str(conversation.id),
             "sources": sources,
             "metadata": self._metadata(
-                plan,
-                start_time,
-                model=llm_response.model,
-                input_tokens=llm_response.input_tokens,
-                output_tokens=llm_response.output_tokens,
-                total_tokens=llm_response.total_tokens,
-                cost_estimate=round(llm_response.cost_estimate, 6),
-                **self._retrieval_metadata(plan, final_results),
+                plan, conversation.id, start_time, final_results, llm_response
             ),
         }
     
     @staticmethod
-    def _metadata(plan: QueryPlan, start_time: float, **fields) -> dict:
-        """Build response metadata, including how the query was processed."""
-        return {
-            "query_type": plan.classification.query_type.value,
-            "total_time_ms": round((time.time() - start_time) * 1000, 2),
-            **fields,
-            "processing": plan.trace.to_dict(),
-        }
-    
-    @staticmethod
-    def _retrieval_metadata(plan: QueryPlan, results: list[SearchResult]) -> dict:
-        return {
-            "rewritten_query": plan.rewritten_query,
-            "chunks_retrieved": len(results),
-            "multi_query_used": plan.use_multi_query,
-            "hyde_used": plan.use_hyde,
-            "compression_used": plan.use_compression,
-        }
+    def _metadata(
+        plan: QueryPlan,
+        conversation_id: UUID,
+        start_time: float,
+        results: list[SearchResult] | None = None,
+        llm_response: LLMResponse | None = None,
+    ) -> dict:
+        """
+        Summarize how the question was answered, and log the detailed steps.
+
+        Techniques count as used only if they ran successfully, not if planned.
+        """
+        logger.info(
+            "Query trace: conversation=%s, %s",
+            conversation_id,
+            json.dumps(plan.trace.to_dict()),
+        )
+        
+        was_rewritten = plan.rewritten_query != plan.original_query
+        metadata = ChatMetadata(
+            query_type=plan.classification.query_type.value,
+            rewritten_query=plan.rewritten_query if was_rewritten else None,
+            chunks_retrieved=len(results or []),
+            multi_query_used=plan.trace.used("multi_query"),
+            hyde_used=plan.trace.used("hyde"),
+            compression_used=plan.trace.used("llm_extraction"),
+            total_time_ms=round((time.time() - start_time) * 1000, 2),
+        )
+        if llm_response:
+            metadata.model = llm_response.model
+            metadata.tokens = TokenUsage(
+                input=llm_response.input_tokens,
+                output=llm_response.output_tokens,
+                total=llm_response.total_tokens,
+                cost_estimate_usd=round(llm_response.cost_estimate, 6),
+            )
+        return metadata.model_dump()
     
     async def _direct_response(
         self, plan: QueryPlan, tenant_id: UUID
@@ -407,7 +418,7 @@ class RAGService:
             await self.db.commit()
             
             yield f"data: {json.dumps({'type': 'token', 'content': direct_response})}\n\n"
-            metadata = self._metadata(plan, start_time, retrieval_skipped=True)
+            metadata = self._metadata(plan, conversation.id, start_time)
             yield f"data: {json.dumps({'type': 'done', 'conversation_id': str(conversation.id), 'metadata': metadata})}\n\n"
             return
         
@@ -469,8 +480,6 @@ class RAGService:
         await self.db.commit()
         
         metadata = self._metadata(
-            plan,
-            start_time,
-            **self._retrieval_metadata(plan, final_results),
+            plan, conversation.id, start_time, final_results, self.llm.last_stream
         )
         yield f"data: {json.dumps({'type': 'done', 'conversation_id': str(conversation.id), 'metadata': metadata})}\n\n"

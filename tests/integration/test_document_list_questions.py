@@ -53,9 +53,17 @@ def _document(title, tenant_id, **fields):
 
 
 def _assert_processed_by_database(metadata):
-    processing = metadata["processing"]
-    assert [step["step"] for step in processing["steps"]] == ["classify_query", "list_documents"]
-    assert processing["methods_used"] == ["rule_based_patterns", "document_lookup"]
+    assert metadata.pop("total_time_ms") >= 0
+    assert metadata == {
+        "tokens": {"input": 0, "output": 0, "total": 0, "cost_estimate_usd": 0.0},
+        "model": None,
+        "query_type": "meta",
+        "rewritten_query": None,
+        "chunks_retrieved": 0,
+        "multi_query_used": False,
+        "hyde_used": False,
+        "compression_used": False,
+    }
 
 
 async def _ask(client, headers, stream):
@@ -69,8 +77,6 @@ async def _ask(client, headers, stream):
     if not stream:
         body = response.json()
         assert body["sources"] == []
-        assert body["metadata"]["query_type"] == "meta"
-        assert body["metadata"]["retrieval_skipped"] is True
         _assert_processed_by_database(body["metadata"])
         return body["answer"], body["conversation_id"]
 

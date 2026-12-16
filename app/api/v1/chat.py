@@ -65,15 +65,16 @@ async def ask_question(
             {"index": 1, "document_title": "Q4 Report", "page_number": 7}
         ],
         "metadata": {
+            "tokens": {"input": 3000, "output": 200, "total": 3200,
+                       "cost_estimate_usd": 0.0095},
             "model": "gpt-4o",
-            "total_tokens": 3200,
-            "processing": {
-                "methods_used": ["rule_based_patterns", "hybrid", "llm_completion"],
-                "steps": [
-                    {"step": "search", "method": "hybrid",
-                     "status": "completed", "duration_ms": 310.5, "details": {...}}
-                ]
-            }
+            "query_type": "factual",
+            "rewritten_query": null,
+            "chunks_retrieved": 3,
+            "multi_query_used": false,
+            "hyde_used": true,
+            "compression_used": false,
+            "total_time_ms": 2310.5
         }
     }
 

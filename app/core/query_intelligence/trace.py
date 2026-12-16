@@ -1,4 +1,4 @@
-"""Records how a query was processed, for the chat response metadata."""
+"""Records how a query was processed, for logs and the chat response metadata."""
 
 import time
 from collections.abc import Iterator
@@ -33,6 +33,12 @@ class ProcessingTrace:
         finally:
             step.duration_ms = round((time.perf_counter() - start) * 1000, 2)
             self.steps.append(step)
+
+    def used(self, method: str) -> bool:
+        """Return whether the method ran and did not fall back."""
+        return any(
+            step.method == method and step.status == "completed" for step in self.steps
+        )
 
     def to_dict(self) -> dict:
         """Return the steps and the distinct methods that ran, in order of use."""
