@@ -26,6 +26,7 @@ def no_external_services(monkeypatch):
     )
     search = MagicMock(
         semantic_search=AsyncMock(side_effect=unexpected),
+        hybrid_search=AsyncMock(side_effect=unexpected),
         vector_search=AsyncMock(side_effect=unexpected),
     )
     # The query router creates its own clients, which need an API key otherwise.

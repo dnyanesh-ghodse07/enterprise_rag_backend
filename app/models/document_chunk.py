@@ -22,8 +22,8 @@ THE CHUNK IS THE ATOMIC UNIT OF KNOWLEDGE IN OUR SYSTEM.
 
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Integer, String, Text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Computed, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import BaseModel
@@ -37,6 +37,9 @@ class DocumentChunk(BaseModel):
     Think of it as one "flashcard" of knowledge.
     """
     __tablename__ = "document_chunks"
+    __table_args__ = (
+        Index("ix_document_chunks_content_tsv", "content_tsv", postgresql_using="gin"),
+    )
     
     # ─── Parent Document ──────────────────────────────────────
     document_id: Mapped[UUID] = mapped_column(
@@ -64,6 +67,13 @@ class DocumentChunk(BaseModel):
         Text,
         nullable=False,
         comment="The actual chunk text",
+    )
+    content_tsv: Mapped[str | None] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('english', content)", persisted=True),
+        nullable=True,
+        deferred=True,  # Only needed inside search queries
+        comment="Searchable words of the content, maintained by PostgreSQL",
     )
     token_count: Mapped[int] = mapped_column(
         Integer,

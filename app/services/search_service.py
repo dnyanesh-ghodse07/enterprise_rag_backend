@@ -15,10 +15,12 @@ SEARCH MODES:
 """
 
 import logging
+import re
 import time
 from uuid import UUID
 
-from sqlalchemy import and_, select
+from sqlalchemy import ColumnElement, Text, and_, cast, func, select
+from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.embeddings import EmbeddingService
@@ -28,6 +30,23 @@ from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
 
 logger = logging.getLogger(__name__)
+
+# Must match the language of DocumentChunk.content_tsv
+TEXT_SEARCH_LANGUAGE = "english"
+EXCLUDED_WORD = re.compile(r"(?<!\S)-\S+")
+
+
+def _all_words_query(query: str) -> ColumnElement:
+    """Match every word. Supports "exact phrases" and -excluded words."""
+    return func.websearch_to_tsquery(TEXT_SEARCH_LANGUAGE, query)
+
+
+def _any_word_query(query: str) -> ColumnElement:
+    """Match at least one word. Phrases and IDs such as ERR-4021 stay whole."""
+    # "a OR NOT b" would match almost every chunk, so drop the excluded words
+    wanted_words = EXCLUDED_WORD.sub(" ", query)
+    all_words = cast(_all_words_query(wanted_words), Text)
+    return cast(func.replace(all_words, " & ", " | "), TSQUERY)
 
 
 class SearchService:
@@ -165,72 +184,93 @@ class SearchService:
         query: str,
         tenant_id: UUID,
         limit: int = 10,
+        document_ids: list[UUID] | None = None,
     ) -> SearchResults:
         """
         Full-text keyword search using PostgreSQL.
         
-        This is a fallback when:
+        This is useful when:
         - Looking for exact terms (product codes, names)
         - OpenAI embedding API is down
-        - User wants exact phrase matching
+        - User wants exact phrase matching (with quotes)
         
-        Uses PostgreSQL's built-in full-text search with ts_vector.
+        Chunks containing every word are preferred. Long questions rarely
+        match that way, so chunks containing any word are the second choice.
+        
+        Args:
+            query: The user's question or search text
+            tenant_id: REQUIRED. Only searches this tenant's documents.
+            limit: Maximum results to return
+            document_ids: Optional. Restrict to specific documents.
         """
         start_time = time.time()
         
-        # Simple ILIKE search (can be upgraded to ts_vector later)
-        search_pattern = f"%{query}%"
+        results: list[SearchResult] = []
+        for text_query in (_all_words_query(query), _any_word_query(query)):
+            results = await self._full_text_matches(
+                text_query, tenant_id, limit, document_ids
+            )
+            if results:
+                break
         
-        result = await self.db.execute(
-            select(DocumentChunk)
+        return SearchResults(
+            results=results,
+            query=query,
+            total_found=len(results),
+            search_time_ms=round((time.time() - start_time) * 1000, 2),
+        )
+    
+    async def _full_text_matches(
+        self,
+        text_query: ColumnElement,
+        tenant_id: UUID,
+        limit: int,
+        document_ids: list[UUID] | None,
+    ) -> list[SearchResult]:
+        """Return the visible chunks matching a tsquery, best first."""
+        rank = func.ts_rank_cd(DocumentChunk.content_tsv, text_query)
+        statement = (
+            select(DocumentChunk, Document.title, rank)
             .join(Document, Document.id == DocumentChunk.document_id)
             .where(
                 DocumentChunk.tenant_id == tenant_id,
                 Document.tenant_id == tenant_id,
                 Document.is_active.is_(True),
                 DocumentChunk.version == Document.current_version,
-                DocumentChunk.content.ilike(search_pattern),
+                DocumentChunk.content_tsv.bool_op("@@")(text_query),
             )
-            .order_by(DocumentChunk.chunk_index)
+            .order_by(rank.desc(), DocumentChunk.id)
             .limit(limit)
         )
-        chunks = result.scalars().all()
+        if document_ids:
+            statement = statement.where(DocumentChunk.document_id.in_(document_ids))
         
-        search_time_ms = (time.time() - start_time) * 1000
-        
-        results = []
-        for i, chunk in enumerate(chunks):
-            # Simple relevance score based on position
-            # (keyword search doesn't have natural similarity scores)
-            score = 1.0 - (i * 0.05)  # Decrease by rank
-            
-            results.append(SearchResult(
+        rows = (await self.db.execute(statement)).all()
+        return [
+            SearchResult(
                 chunk_id=str(chunk.id),
                 document_id=str(chunk.document_id),
                 tenant_id=str(chunk.tenant_id),
                 content=chunk.content,
-                score=max(score, 0.1),
+                score=score,
                 chunk_index=chunk.chunk_index,
                 page_number=chunk.page_number,
                 section_heading=chunk.section_heading,
+                document_title=title,
                 version=chunk.version,
                 token_count=chunk.token_count,
-            ))
-        
-        return SearchResults(
-            results=results,
-            query=query,
-            total_found=len(results),
-            search_time_ms=round(search_time_ms, 2),
-        )
+            )
+            for chunk, title, score in rows
+        ]
     
     async def hybrid_search(
         self,
         query: str,
         tenant_id: UUID,
         limit: int = 10,
-        semantic_weight: float = 0.7,
-        keyword_weight: float = 0.3,
+        semantic_weight: float = 0.5,
+        keyword_weight: float = 0.5,
+        document_ids: list[UUID] | None = None,
     ) -> SearchResults:
         """
         Hybrid search combining semantic and keyword results.
@@ -253,6 +293,10 @@ class SearchService:
         Semantic scores (0.0-1.0) and keyword scores have
         different distributions. Direct averaging is unfair.
         RRF only uses RANK (position), not raw scores.
+        
+        WHY EQUAL WEIGHTS:
+        With k = 60, scores fall slowly with rank. At 0.7 / 0.3 the best
+        keyword-only result ranks below dozens of semantic results.
         """
         start_time = time.time()
         
@@ -260,12 +304,16 @@ class SearchService:
         fetch_limit = limit * 2  # Fetch more to have enough after fusion
         
         try:
-            semantic_results = await self.semantic_search(query, tenant_id, limit=fetch_limit)
+            semantic_results = await self.semantic_search(
+                query, tenant_id, limit=fetch_limit, document_ids=document_ids,
+            )
         except ExternalServiceError:
             logger.warning("Semantic search unavailable, using keyword search", exc_info=True)
-            return await self.keyword_search(query, tenant_id, limit=limit)
+            return await self.keyword_search(
+                query, tenant_id, limit=limit, document_ids=document_ids,
+            )
         keyword_results = await self.keyword_search(
-            query, tenant_id, limit=fetch_limit,
+            query, tenant_id, limit=fetch_limit, document_ids=document_ids,
         )
         
         # ─── Reciprocal Rank Fusion ───────────────────────────
