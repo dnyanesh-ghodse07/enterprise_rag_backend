@@ -70,6 +70,7 @@ async def ask_question(
             "model": "gpt-4o",
             "query_type": "factual",
             "rewritten_query": null,
+            "search_type": "hybrid",
             "chunks_retrieved": 3,
             "multi_query_used": false,
             "hyde_used": true,

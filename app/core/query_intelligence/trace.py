@@ -40,6 +40,13 @@ class ProcessingTrace:
             step.method == method and step.status == "completed" for step in self.steps
         )
 
+    @property
+    def search_type(self) -> str | None:
+        """Return the search that ran, preferring a fallback so it is noticed."""
+        searches = [s for s in self.steps if s.step == "search" and s.method != "hyde"]
+        searches.sort(key=lambda step: step.status != "fallback")
+        return searches[0].method if searches else None
+
     def to_dict(self) -> dict:
         """Return the steps and the distinct methods that ran, in order of use."""
         methods = dict.fromkeys(

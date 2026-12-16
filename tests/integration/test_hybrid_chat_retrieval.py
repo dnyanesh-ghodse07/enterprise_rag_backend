@@ -165,11 +165,28 @@ async def test_metadata_summarizes_the_request(client, auth_headers, add_documen
         "model": "test",
         "query_type": "factual",
         "rewritten_query": None,
+        "search_type": "hybrid",
         "chunks_retrieved": 3,
         "multi_query_used": False,
         "hyde_used": True,
         "compression_used": False,
     }
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_metadata_reports_the_keyword_fallback(
+    client, auth_headers, add_document, monkeypatch, stream
+):
+    await add_document("Error Codes", "ERR-4021 means the payment timed out.")
+    monkeypatch.setattr(
+        SearchService,
+        "semantic_search",
+        AsyncMock(side_effect=ExternalServiceError("embeddings", "down")),
+    )
+
+    metadata = await _metadata(client, auth_headers, stream)
+
+    assert metadata["search_type"] == "keyword"
 
 
 @pytest.mark.parametrize("stream", [False, True])

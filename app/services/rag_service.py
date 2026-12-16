@@ -240,6 +240,7 @@ class RAGService:
         metadata = ChatMetadata(
             query_type=plan.classification.query_type.value,
             rewritten_query=plan.rewritten_query if was_rewritten else None,
+            search_type=plan.trace.search_type,
             chunks_retrieved=len(results or []),
             multi_query_used=plan.trace.used("multi_query"),
             hyde_used=plan.trace.used("hyde"),

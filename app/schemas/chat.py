@@ -55,6 +55,9 @@ class ChatMetadata(BaseModel):
     model: str | None = None  # None when no LLM answer was needed
     query_type: str
     rewritten_query: str | None = None  # None when the question was not changed
+    # "hybrid" (meaning and keywords), "keyword" if semantic search was unavailable
+    # for any query, or None when nothing was searched. See hyde_used for HyDE.
+    search_type: str | None = None
     chunks_retrieved: int = 0  # Chunks given to the model
     multi_query_used: bool = False
     hyde_used: bool = False
