@@ -206,7 +206,10 @@ class SearchService:
         start_time = time.time()
         
         results: list[SearchResult] = []
-        for text_query in (_all_words_query(query), _any_word_query(query)):
+        for match_mode, text_query in (
+            ("all_words", _all_words_query(query)),
+            ("any_word", _any_word_query(query)),
+        ):
             results = await self._full_text_matches(
                 text_query, tenant_id, limit, document_ids
             )
@@ -218,6 +221,11 @@ class SearchService:
             query=query,
             total_found=len(results),
             search_time_ms=round((time.time() - start_time) * 1000, 2),
+            search_type="keyword",
+            details={
+                "keyword_matches": len(results),
+                "keyword_match_mode": match_mode if results else None,
+            },
         )
     
     async def _full_text_matches(
@@ -355,4 +363,9 @@ class SearchService:
             query=query,
             total_found=len(final_results),
             search_time_ms=round(search_time_ms, 2),
+            search_type="hybrid",
+            details={
+                "semantic_matches": len(semantic_results.results),
+                **keyword_results.details,
+            },
         )

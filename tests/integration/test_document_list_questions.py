@@ -52,6 +52,12 @@ def _document(title, tenant_id, **fields):
     )
 
 
+def _assert_processed_by_database(metadata):
+    processing = metadata["processing"]
+    assert [step["step"] for step in processing["steps"]] == ["classify_query", "list_documents"]
+    assert processing["methods_used"] == ["rule_based_patterns", "document_lookup"]
+
+
 async def _ask(client, headers, stream):
     """Return the answer and conversation ID from either response mode."""
     response = await client.post(
@@ -65,6 +71,7 @@ async def _ask(client, headers, stream):
         assert body["sources"] == []
         assert body["metadata"]["query_type"] == "meta"
         assert body["metadata"]["retrieval_skipped"] is True
+        _assert_processed_by_database(body["metadata"])
         return body["answer"], body["conversation_id"]
 
     events = [
@@ -74,6 +81,7 @@ async def _ask(client, headers, stream):
     ]
     assert [event["type"] for event in events] == ["plan", "token", "done"]
     assert events[0]["query_type"] == "meta"
+    _assert_processed_by_database(events[2]["metadata"])
     return events[1]["content"], events[2]["conversation_id"]
 
 

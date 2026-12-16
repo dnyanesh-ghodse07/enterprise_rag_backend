@@ -31,6 +31,20 @@ class QueryRewriter:
         # Use gpt-4o-mini for cost efficiency (rewriting is simple)
         self.llm = OpenAIClient(model="gpt-4o-mini")
     
+    def needs_rewrite(
+        self,
+        query: str,
+        chat_history: list[LLMMessage] | None = None,
+    ) -> bool:
+        """Return whether rewriting the query is worth an LLM call."""
+        if chat_history:
+            return True
+        
+        words = query.lower().split()
+        # Queries over 15 words are already detailed
+        pronouns = {"it", "that", "this", "they", "them", "its", "those", "these"}
+        return len(words) <= 15 and bool(set(words) & pronouns)
+    
     async def rewrite(
         self,
         query: str,
@@ -49,16 +63,7 @@ class QueryRewriter:
         - No conversation history (first question)
         - Query is a greeting or meta question
         """
-        # Skip rewriting if query is already detailed (> 15 words)
-        if len(query.split()) > 15 and not chat_history:
-            return query
-        
-        # Skip if no history and no pronouns
-        pronouns = {"it", "that", "this", "they", "them", "its", "those", "these"}
-        query_words = set(query.lower().split())
-        has_pronouns = bool(query_words & pronouns)
-        
-        if not has_pronouns and not chat_history:
+        if not self.needs_rewrite(query, chat_history):
             return query
         
         # Build rewriting prompt

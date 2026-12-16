@@ -145,11 +145,9 @@ class RAGService:
                 "answer": direct_response,
                 "conversation_id": str(conversation.id),
                 "sources": [],
-                "metadata": {
-                    "query_type": plan.classification.query_type.value,
-                    "total_time_ms": round((time.time() - start_time) * 1000, 2),
-                    "retrieval_skipped": True,
-                },
+                "metadata": self._metadata(
+                    plan, start_time, retrieval_skipped=True
+                ),
             }
         
         # ─── Step 4: Execute retrieval ────────────────────────
@@ -160,10 +158,7 @@ class RAGService:
         )
         
         # ─── Step 5: Post-process results ─────────────────────
-        if plan.use_compression and all_results:
-            all_results = await self.compressor.compress(
-                plan.rewritten_query, all_results
-            )
+        all_results = await self._compress(plan, all_results)
         
         # Limit to planned chunk count
         final_results = all_results[:plan.num_chunks]
@@ -175,11 +170,16 @@ class RAGService:
             chat_history=chat_history,
         )
         
-        llm_response = await self.llm.generate(
-            messages=messages,
-            temperature=plan.temperature,
-            max_tokens=settings.llm_max_tokens,
-        )
+        with plan.trace.step("generate_answer", method="llm_completion") as step:
+            llm_response = await self.llm.generate(
+                messages=messages,
+                temperature=plan.temperature,
+                max_tokens=settings.llm_max_tokens,
+            )
+            step.details = {
+                "temperature": plan.temperature,
+                "context_chunks": len(final_results),
+            }
         
         # ─── Step 7: Save to history ──────────────────────────
         await self.conversation_svc.add_message(
@@ -197,8 +197,6 @@ class RAGService:
         await self.db.commit()
         
         # ─── Step 8: Format response ─────────────────────────
-        total_time = time.time() - start_time
-        
         sources = [
             {
                 "index": i + 1,
@@ -215,20 +213,36 @@ class RAGService:
             "answer": llm_response.content,
             "conversation_id": str(conversation.id),
             "sources": sources,
-            "metadata": {
-                "model": llm_response.model,
-                "query_type": plan.classification.query_type.value,
-                "rewritten_query": plan.rewritten_query,
-                "input_tokens": llm_response.input_tokens,
-                "output_tokens": llm_response.output_tokens,
-                "total_tokens": llm_response.total_tokens,
-                "cost_estimate": round(llm_response.cost_estimate, 6),
-                "total_time_ms": round(total_time * 1000, 2),
-                "chunks_retrieved": len(final_results),
-                "multi_query_used": plan.use_multi_query,
-                "hyde_used": plan.use_hyde,
-                "compression_used": plan.use_compression,
-            },
+            "metadata": self._metadata(
+                plan,
+                start_time,
+                model=llm_response.model,
+                input_tokens=llm_response.input_tokens,
+                output_tokens=llm_response.output_tokens,
+                total_tokens=llm_response.total_tokens,
+                cost_estimate=round(llm_response.cost_estimate, 6),
+                **self._retrieval_metadata(plan, final_results),
+            ),
+        }
+    
+    @staticmethod
+    def _metadata(plan: QueryPlan, start_time: float, **fields) -> dict:
+        """Build response metadata, including how the query was processed."""
+        return {
+            "query_type": plan.classification.query_type.value,
+            "total_time_ms": round((time.time() - start_time) * 1000, 2),
+            **fields,
+            "processing": plan.trace.to_dict(),
+        }
+    
+    @staticmethod
+    def _retrieval_metadata(plan: QueryPlan, results: list[SearchResult]) -> dict:
+        return {
+            "rewritten_query": plan.rewritten_query,
+            "chunks_retrieved": len(results),
+            "multi_query_used": plan.use_multi_query,
+            "hyde_used": plan.use_hyde,
+            "compression_used": plan.use_compression,
         }
     
     async def _direct_response(
@@ -236,8 +250,12 @@ class RAGService:
     ) -> str | None:
         """Return the answer for queries that need no retrieval, else None."""
         if plan.classification.query_type == QueryType.META:
-            return await self._document_list_response(tenant_id)
-        return plan.direct_response
+            with plan.trace.step("list_documents", method="document_lookup"):
+                return await self._document_list_response(tenant_id)
+        if plan.direct_response:
+            with plan.trace.step("direct_response", method="predefined_reply"):
+                return plan.direct_response
+        return None
 
     async def _document_list_response(self, tenant_id: UUID) -> str:
         """List the tenant's active documents as Markdown, newest first."""
@@ -279,29 +297,71 @@ class RAGService:
         result_lists: list[list[SearchResult]] = []
         
         for query in plan.search_queries:
-            results = await self.search.hybrid_search(
-                query=query,
-                tenant_id=tenant_id,
-                limit=plan.num_chunks,
-                document_ids=document_ids,
-            )
+            with plan.trace.step("search", method="hybrid") as step:
+                results = await self.search.hybrid_search(
+                    query=query,
+                    tenant_id=tenant_id,
+                    limit=plan.num_chunks,
+                    document_ids=document_ids,
+                )
+                step.method = results.search_type
+                if results.search_type != "hybrid":
+                    # Semantic search was unavailable
+                    step.status = "fallback"
+                step.details = {
+                    "query": query,
+                    "chunks_found": len(results.results),
+                    **results.details,
+                }
             result_lists.append(results.results)
         
         if plan.use_hyde:
             # HyDE: embed hypothetical answer instead of question
-            hyde_vector = await self.hyde.get_hyde_embedding(
-                plan.rewritten_query
-            )
-            
-            results = await self.search.vector_search(
-                query_vector=hyde_vector,
-                tenant_id=tenant_id,
-                limit=plan.num_chunks,
-                document_ids=document_ids,
-            )
+            with plan.trace.step("search", method="hyde") as step:
+                hyde_vector, hypothetical = await self.hyde.get_hyde_embedding(
+                    plan.rewritten_query
+                )
+                if hypothetical == plan.rewritten_query:
+                    # Generation failed, so the question itself was embedded
+                    step.status = "fallback"
+                
+                results = await self.search.vector_search(
+                    query_vector=hyde_vector,
+                    tenant_id=tenant_id,
+                    limit=plan.num_chunks,
+                    document_ids=document_ids,
+                )
+                step.details = {
+                    "hypothetical_answer": hypothetical,
+                    "chunks_found": len(results.results),
+                }
             result_lists.append(results.results)
         
-        return _merge_by_rank(result_lists)
+        with plan.trace.step("merge_results", method="rank_merge") as step:
+            merged = _merge_by_rank(result_lists)
+            step.details = {
+                "chunks_before": sum(len(results) for results in result_lists),
+                "unique_chunks": len(merged),
+                "chunk_limit": plan.num_chunks,
+            }
+        return merged
+    
+    async def _compress(
+        self, plan: QueryPlan, results: list[SearchResult]
+    ) -> list[SearchResult]:
+        """Keep only the relevant parts of each chunk, if the plan asks for it."""
+        if not plan.use_compression or not results:
+            return results
+        
+        with plan.trace.step("compress_context", method="llm_extraction") as step:
+            compressed = await self.compressor.compress(plan.rewritten_query, results)
+            step.details = {
+                "chunks_before": len(results),
+                "chunks_after": len(compressed),
+                "characters_before": sum(len(r.content) for r in results),
+                "characters_after": sum(len(r.content) for r in compressed),
+            }
+        return compressed
     
     async def ask_stream(
         self,
@@ -316,6 +376,8 @@ class RAGService:
         
         Same query planning but with streamed LLM output.
         """
+        start_time = time.time()
+        
         # ─── Steps 1-5: Same as complete mode ─────────────────
         conversation = await self.conversation_svc.get_or_create(
             conversation_id=conversation_id,
@@ -345,7 +407,8 @@ class RAGService:
             await self.db.commit()
             
             yield f"data: {json.dumps({'type': 'token', 'content': direct_response})}\n\n"
-            yield f"data: {json.dumps({'type': 'done', 'conversation_id': str(conversation.id)})}\n\n"
+            metadata = self._metadata(plan, start_time, retrieval_skipped=True)
+            yield f"data: {json.dumps({'type': 'done', 'conversation_id': str(conversation.id), 'metadata': metadata})}\n\n"
             return
         
         # Execute retrieval
@@ -353,10 +416,7 @@ class RAGService:
             plan=plan, tenant_id=tenant_id, document_ids=document_ids,
         )
         
-        if plan.use_compression and all_results:
-            all_results = await self.compressor.compress(
-                plan.rewritten_query, all_results
-            )
+        all_results = await self._compress(plan, all_results)
         
         # Limit to planned chunk count
         final_results = all_results[:plan.num_chunks]
@@ -383,13 +443,18 @@ class RAGService:
         )
         
         full_response = []
-        async for token in self.llm.stream(
-            messages=messages,
-            temperature=plan.temperature,
-            max_tokens=settings.llm_max_tokens,
-        ):
-            full_response.append(token)
-            yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+        with plan.trace.step("generate_answer", method="llm_stream") as step:
+            step.details = {
+                "temperature": plan.temperature,
+                "context_chunks": len(final_results),
+            }
+            async for token in self.llm.stream(
+                messages=messages,
+                temperature=plan.temperature,
+                max_tokens=settings.llm_max_tokens,
+            ):
+                full_response.append(token)
+                yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
         
         # Save to history
         complete_answer = "".join(full_response)
@@ -403,4 +468,9 @@ class RAGService:
         )
         await self.db.commit()
         
-        yield f"data: {json.dumps({'type': 'done', 'conversation_id': str(conversation.id)})}\n\n"
+        metadata = self._metadata(
+            plan,
+            start_time,
+            **self._retrieval_metadata(plan, final_results),
+        )
+        yield f"data: {json.dumps({'type': 'done', 'conversation_id': str(conversation.id), 'metadata': metadata})}\n\n"

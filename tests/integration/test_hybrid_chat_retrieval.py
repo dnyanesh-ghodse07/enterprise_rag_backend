@@ -145,6 +145,84 @@ async def test_document_filter_reaches_both_searches(
         assert call.kwargs["document_ids"] == [wanted.id]
 
 
+async def _processing(client, headers, stream, question=QUESTION):
+    """Return how the question was processed, from either response mode."""
+    response = await client.post(
+        "/api/v1/chat/ask", json={"question": question, "stream": stream}, headers=headers
+    )
+    assert response.status_code == 200
+    if not stream:
+        return response.json()["metadata"]["processing"]
+    last_line = [line for line in response.text.splitlines() if line][-1]
+    event = json.loads(last_line.removeprefix("data: "))
+    assert event["type"] == "done"
+    return event["metadata"]["processing"]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_metadata_reports_each_processing_step(client, auth_headers, add_document, stream):
+    await add_document("Error Codes", "ERR-4021 means the payment timed out.")
+
+    processing = await _processing(client, auth_headers, stream)
+
+    assert [(s["step"], s["method"], s["status"]) for s in processing["steps"]] == [
+        ("classify_query", "rule_based_patterns", "completed"),
+        ("rewrite_query", "llm_rewrite", "skipped"),
+        ("search", "hybrid", "completed"),
+        ("search", "hyde", "completed"),
+        ("merge_results", "rank_merge", "completed"),
+        ("generate_answer", "llm_stream" if stream else "llm_completion", "completed"),
+    ]
+    assert processing["methods_used"] == [
+        step["method"] for step in processing["steps"] if step["status"] != "skipped"
+    ]
+    hybrid = processing["steps"][2]["details"]
+    assert hybrid["semantic_matches"] == 6
+    assert hybrid["keyword_matches"] == 1
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_metadata_reports_the_keyword_fallback(
+    client, auth_headers, add_document, monkeypatch, stream
+):
+    await add_document("Error Codes", "ERR-4021 means the payment timed out.")
+    monkeypatch.setattr(
+        SearchService,
+        "semantic_search",
+        AsyncMock(side_effect=ExternalServiceError("embeddings", "down")),
+    )
+
+    processing = await _processing(client, auth_headers, stream)
+
+    search = processing["steps"][2]
+    assert (search["method"], search["status"]) == ("keyword", "fallback")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_metadata_reports_expansion_and_compression(
+    client, auth_headers, monkeypatch, stream
+):
+    def _helper_llm(content):
+        return lambda **_: MagicMock(
+            generate=AsyncMock(return_value=SimpleNamespace(content=content))
+        )
+
+    package = "app.core.query_intelligence"
+    monkeypatch.setattr(f"{package}.multi_query.OpenAIClient", _helper_llm('["a", "b"]'))
+    monkeypatch.setattr(f"{package}.compressor.OpenAIClient", _helper_llm("NOT_RELEVANT"))
+
+    processing = await _processing(
+        client, auth_headers, stream, "Why did the payment service fail last week?"
+    )
+
+    steps = {step["step"]: step for step in processing["steps"]}
+    assert len(steps["expand_query"]["details"]["search_queries"]) == 3
+    assert sum(step["step"] == "search" for step in processing["steps"]) == 3
+    assert steps["compress_context"]["details"]["chunks_before"] > 0
+    assert steps["compress_context"]["details"]["chunks_after"] == 0
+    assert {"multi_query", "llm_extraction"} <= set(processing["methods_used"])
+
+
 async def test_hybrid_search_keeps_the_filter_when_embeddings_are_down(
     db_session, test_user, add_document, monkeypatch
 ):

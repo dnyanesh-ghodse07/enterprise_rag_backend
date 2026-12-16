@@ -28,6 +28,7 @@ from app.core.query_intelligence.classifier import (
 from app.core.query_intelligence.rewriter import QueryRewriter
 from app.core.query_intelligence.hyde import HyDEGenerator
 from app.core.query_intelligence.multi_query import MultiQueryGenerator
+from app.core.query_intelligence.trace import ProcessingTrace
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ class QueryPlan:
     num_chunks: int = 5
     temperature: float = 0.1
     direct_response: str | None = None  # For conversational queries
+    trace: ProcessingTrace = field(default_factory=ProcessingTrace)
 
 
 class QueryRouter:
@@ -84,7 +86,14 @@ class QueryRouter:
         5. Return the plan
         """
         # ─── Step 1: Classify ─────────────────────────────────
-        classification = classify_query(query)
+        trace = ProcessingTrace()
+        with trace.step("classify_query", method="rule_based_patterns") as step:
+            classification = classify_query(query)
+            step.details = {
+                "query_type": classification.query_type.value,
+                "confidence": classification.confidence,
+                "reason": classification.reasoning,
+            }
 
         logger.info(
             f"Query classified: type={classification.query_type.value}, "
@@ -98,6 +107,7 @@ class QueryRouter:
                 rewritten_query=query,
                 classification=classification,
                 skip_retrieval=True,
+                trace=trace,
                 direct_response=self._get_conversational_response(query),
             )
 
@@ -107,11 +117,19 @@ class QueryRouter:
                 rewritten_query=query,
                 classification=classification,
                 skip_retrieval=True,
+                trace=trace,
                 # Meta queries handled by the RAG service via DB
             )
 
         # ─── Step 3: Rewrite query ────────────────────────────
-        rewritten = await self.rewriter.rewrite(query, chat_history)
+        with trace.step("rewrite_query", method="llm_rewrite") as step:
+            if not self.rewriter.needs_rewrite(query, chat_history):
+                step.status = "skipped"
+            rewritten = await self.rewriter.rewrite(query, chat_history)
+            step.details = {
+                "changed": rewritten != query,
+                "rewritten_query": rewritten,
+            }
 
         # ─── Step 4: Build plan based on type ─────────────────
         plan = QueryPlan(
@@ -121,24 +139,19 @@ class QueryRouter:
             search_queries=[rewritten],
             num_chunks=classification.suggested_chunks,
             temperature=classification.suggested_temperature,
+            trace=trace,
         )
 
         if classification.query_type == QueryType.ANALYTICAL:
             # Analytical: multi-query for broader coverage + compression
             plan.use_multi_query = True
             plan.use_compression = True
-            multi_queries = await self.multi_query_gen.generate_queries(
-                rewritten, num_queries=3
-            )
-            plan.search_queries = multi_queries
+            plan.search_queries = await self._expand_query(rewritten, trace)
 
         elif classification.query_type == QueryType.COMPARISON:
             # Comparison: multi-query for different entities
             plan.use_multi_query = True
-            multi_queries = await self.multi_query_gen.generate_queries(
-                rewritten, num_queries=3
-            )
-            plan.search_queries = multi_queries
+            plan.search_queries = await self._expand_query(rewritten, trace)
 
         elif classification.query_type == QueryType.SUMMARIZATION:
             # Summary: broad retrieval, no compression (need full context)
@@ -150,6 +163,16 @@ class QueryRouter:
                 plan.use_hyde = True
 
         return plan
+
+    async def _expand_query(self, query: str, trace: ProcessingTrace) -> list[str]:
+        """Return the query and alternative phrasings of it."""
+        with trace.step("expand_query", method="multi_query") as step:
+            queries = await self.multi_query_gen.generate_queries(query, num_queries=3)
+            if len(queries) == 1:
+                # No usable alternatives came back, so only the query is searched
+                step.status = "fallback"
+            step.details = {"search_queries": queries}
+        return queries
 
     def _get_conversational_response(self, query: str) -> str:
         """Generate a friendly response for conversational queries."""

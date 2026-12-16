@@ -64,7 +64,17 @@ async def ask_question(
         "sources": [
             {"index": 1, "document_title": "Q4 Report", "page_number": 7}
         ],
-        "metadata": {"model": "gpt-4o", "total_tokens": 3200}
+        "metadata": {
+            "model": "gpt-4o",
+            "total_tokens": 3200,
+            "processing": {
+                "methods_used": ["rule_based_patterns", "hybrid", "llm_completion"],
+                "steps": [
+                    {"step": "search", "method": "hybrid",
+                     "status": "completed", "duration_ms": 310.5, "details": {...}}
+                ]
+            }
+        }
     }
 
     EXAMPLE (streaming):
@@ -80,7 +90,7 @@ async def ask_question(
     data: {"type": "token", "content": " to"}
     data: {"type": "token", "content": " the"}
     ...
-    data: {"type": "done", "conversation_id": "uuid"}
+    data: {"type": "done", "conversation_id": "uuid", "metadata": {...}}
     """
     await check_daily_query_ip_limit(http_request)
     rag = RAGService(db)

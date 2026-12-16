@@ -76,13 +76,15 @@ Passage:"""
             logger.warning(f"HyDE generation failed: {e}")
             return query  # Fallback to original query
     
-    async def get_hyde_embedding(self, query: str) -> list[float]:
+    async def get_hyde_embedding(self, query: str) -> tuple[list[float], str]:
         """
         Generate a HyDE embedding:
         1. Generate hypothetical answer
         2. Embed the hypothetical answer
-        3. Return the embedding (used instead of query embedding)
+        3. Return the embedding (used instead of query embedding) and the answer
+        
+        The answer equals the query when generation failed.
         """
         hypothetical = await self.generate_hypothetical_answer(query)
         embedding = await self.embedder.embed_text(hypothetical)
-        return embedding
+        return embedding, hypothetical
