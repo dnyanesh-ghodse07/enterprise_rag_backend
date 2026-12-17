@@ -48,11 +48,17 @@ def main() -> None:
         except ValueError:  # the split landed inside a quoted string
             words = segment.split()
         if reason := reason_to_ask(words):
-            print(json.dumps({"hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "ask",
-                "permissionDecisionReason": reason,
-            }}))
+            print(
+                json.dumps(
+                    {
+                        "hookSpecificOutput": {
+                            "hookEventName": "PreToolUse",
+                            "permissionDecision": "ask",
+                            "permissionDecisionReason": reason,
+                        }
+                    }
+                )
+            )
             return
 
 

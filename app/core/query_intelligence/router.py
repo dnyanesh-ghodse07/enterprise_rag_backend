@@ -186,14 +186,10 @@ class QueryRouter:
             )
         elif any(g in query_lower for g in ["thank", "thanks", "thx"]):
             return (
-                "You're welcome! Let me know if you have any other "
-                "questions about your documents."
+                "You're welcome! Let me know if you have any other questions about your documents."
             )
         elif any(g in query_lower for g in ["bye", "goodbye"]):
-            return (
-                "Goodbye! Feel free to come back anytime you need "
-                "help with your documents."
-            )
+            return "Goodbye! Feel free to come back anytime you need help with your documents."
         else:
             return (
                 "I'm here to help you find information in your documents. "

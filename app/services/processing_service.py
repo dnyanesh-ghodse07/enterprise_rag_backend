@@ -27,11 +27,11 @@ logger = logging.getLogger(__name__)
 
 class ProcessingService:
     """Service for document text processing."""
-    
+
     def __init__(self, db: AsyncSession):
         self.db = db
         self.pipeline = ProcessingPipeline(db)
-    
+
     async def process_document(
         self,
         document_id: UUID,
@@ -39,11 +39,11 @@ class ProcessingService:
     ) -> dict:
         """
         Process a single document.
-        
+
         Extracts text, chunks it, and saves chunks to the database.
         """
         return await self.pipeline.process(document_id, tenant_id)
-    
+
     async def get_chunks(
         self,
         document_id: UUID,
@@ -73,7 +73,7 @@ class ProcessingService:
             )
             if document is None:
                 raise NotFoundError("Document", document_id)
-        
+
         return [
             {
                 "id": str(chunk.id),
@@ -86,7 +86,7 @@ class ProcessingService:
             }
             for chunk in chunks
         ]
-    
+
     async def get_processing_status(
         self,
         document_id: UUID,
@@ -94,7 +94,7 @@ class ProcessingService:
     ) -> dict:
         """Get the processing status of a document."""
         from sqlalchemy import func
-        
+
         result = await self.db.execute(
             select(Document).where(
                 Document.id == document_id,
@@ -103,10 +103,10 @@ class ProcessingService:
             )
         )
         doc = result.scalar_one_or_none()
-        
+
         if not doc:
             raise NotFoundError("Document", document_id)
-        
+
         # Count chunks
         count_result = await self.db.execute(
             select(func.count()).where(
@@ -116,7 +116,7 @@ class ProcessingService:
             )
         )
         chunk_count = count_result.scalar() or 0
-        
+
         # Sum tokens
         token_result = await self.db.execute(
             select(func.sum(DocumentChunk.token_count)).where(
@@ -126,7 +126,7 @@ class ProcessingService:
             )
         )
         total_tokens = token_result.scalar() or 0
-        
+
         return {
             "document_id": str(document_id),
             "status": doc.status.value,

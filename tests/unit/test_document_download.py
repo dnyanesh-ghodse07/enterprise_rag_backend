@@ -34,5 +34,7 @@ async def test_download_link_checks_requested_version_file(tmp_path, file_exists
         assert download.download_url.endswith("/documents/files/v1/original%20report.md")
         assert download.filename == "original report.md"
     else:
-        with pytest.raises(NotFoundError, match="File with identifier 'requested version' not found"):
+        with pytest.raises(
+            NotFoundError, match="File with identifier 'requested version' not found"
+        ):
             await service.get_download_url(document.id, document.tenant_id, version=1)

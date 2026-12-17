@@ -78,9 +78,7 @@ class PDFExtractor(BaseExtractor):
                 text_blocks.sort(key=lambda b: (b[1], b[0]))
 
                 # Extract text from blocks
-                page_text = "\n".join(
-                    block[4].strip() for block in text_blocks if block[4].strip()
-                )
+                page_text = "\n".join(block[4].strip() for block in text_blocks if block[4].strip())
 
                 # Detect headings (text with larger font size)
                 headings = self._detect_headings(page, text_blocks)

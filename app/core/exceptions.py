@@ -77,9 +77,7 @@ class AuthorizationError(RioAIError):
         message: str = "You do not have permission to perform this action.",
         details: dict[str, Any] | None = None,
     ):
-        super().__init__(
-            message=message, code="FORBIDDEN", status_code=403, details=details
-        )
+        super().__init__(message=message, code="FORBIDDEN", status_code=403, details=details)
 
 
 class NotFoundError(RioAIError):
@@ -102,9 +100,7 @@ class NotFoundError(RioAIError):
 class ValidationError(RioAIError):
     """Request data is invalid."""
 
-    def __init__(
-        self, message: str = "Validation error", details: dict[str, Any] | None = None
-    ):
+    def __init__(self, message: str = "Validation error", details: dict[str, Any] | None = None):
         super().__init__(
             message=message,
             code="VALIDATION_ERROR",
@@ -132,9 +128,7 @@ class RateLimitError(RioAIError):
 class ExternalServiceError(RioAIError):
     """An external service (OpenAI, Qdrant, etc.) is unavailable or returned an error."""
 
-    def __init__(
-        self, service: str, message: str = "", details: dict[str, Any] | None = None
-    ):
+    def __init__(self, service: str, message: str = "", details: dict[str, Any] | None = None):
         explanation = message.rstrip(".") or f"The {service} is unavailable"
         super().__init__(
             message=f"{explanation}. Please try again later.",

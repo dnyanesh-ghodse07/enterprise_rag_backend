@@ -23,10 +23,10 @@ logger = logging.getLogger(__name__)
 
 class MultiQueryGenerator:
     """Generates multiple search queries from a single question."""
-    
+
     def __init__(self):
         self.llm = OpenAIClient(model="gpt-4o-mini")
-    
+
     async def generate_queries(
         self,
         query: str,
@@ -34,14 +34,14 @@ class MultiQueryGenerator:
     ) -> list[str]:
         """
         Generate multiple search queries for broader retrieval.
-        
+
         Given a user question, generates different phrasings that
         might match different relevant chunks.
-        
+
         Args:
             query: The original user question
             num_queries: Number of alternative queries to generate
-        
+
         Returns:
             List of queries (including the original)
         """
@@ -52,29 +52,27 @@ Original question: {query}
 
 Return ONLY a JSON array of strings, like:
 ["query 1", "query 2", "query 3"]"""
-        
+
         try:
             response = await self.llm.generate(
                 messages=[LLMMessage(role="user", content=prompt)],
                 temperature=0.4,
                 max_tokens=200,
             )
-            
+
             # Parse the JSON array
             queries = json.loads(response.content)
-            
+
             if not isinstance(queries, list):
                 return [query]
-            
+
             # Always include the original query
             all_queries = [query] + [q for q in queries if q != query]
-            
-            logger.info(
-                f"Multi-query: '{query}' → {len(all_queries)} queries"
-            )
-            
-            return all_queries[:num_queries + 1]  # Cap at num_queries + original
-        
+
+            logger.info(f"Multi-query: '{query}' → {len(all_queries)} queries")
+
+            return all_queries[: num_queries + 1]  # Cap at num_queries + original
+
         except Exception as e:
             logger.warning(f"Multi-query generation failed: {e}")
             return [query]

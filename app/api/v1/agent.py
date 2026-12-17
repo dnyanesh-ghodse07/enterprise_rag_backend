@@ -36,9 +36,7 @@ router = APIRouter()
         200: {
             "description": "Agent execution result with trace, or SSE stream if stream=true",
             "content": {
-                "application/json": {
-                    "schema": {"$ref": "#/components/schemas/AgentResponse"}
-                },
+                "application/json": {"schema": {"$ref": "#/components/schemas/AgentResponse"}},
                 "text/event-stream": {"schema": {"type": "string"}},
             },
         }

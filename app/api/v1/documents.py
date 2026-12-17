@@ -45,7 +45,7 @@ from app.schemas.document import (
     DocumentUpdate,
     DocumentUploadResponse,
     DocumentVersionResponse,
-    DocumentStatsResponse
+    DocumentStatsResponse,
 )
 from app.services.document_service import DocumentService
 from app.services.processing_service import ProcessingService
@@ -107,6 +107,7 @@ async def upload_document(
         collection_id=collection_id,
     )
 
+
 @router.get(
     "",
     response_model=DocumentListResponse,
@@ -137,12 +138,13 @@ async def list_documents(
         search=search,
     )
 
+
 @router.get(
     "/stats",
     response_model=DocumentStatsResponse,
     summary="Get document statistics",
-    description="Get statistics for documents in the current tenant",  
-    response_model_exclude_none=True,    
+    description="Get statistics for documents in the current tenant",
+    response_model_exclude_none=True,
 )
 async def get_document_stats(
     user: CurrentUser = None,
@@ -151,6 +153,7 @@ async def get_document_stats(
     """Get statistics for documents in the current tenant."""
     service = DocumentService(db)
     return await service.get_document_stats(user.tenant_id)
+
 
 @router.get(
     "/{document_id}",
@@ -165,6 +168,7 @@ async def get_document(
     """Get detailed information about a document."""
     service = DocumentService(db)
     return await service.get_document(document_id, user.tenant_id)
+
 
 @router.patch(
     "/{document_id}",
@@ -181,6 +185,7 @@ async def update_document(
     service = DocumentService(db)
     return await service.update_document(document_id, user.tenant_id, data)
 
+
 @router.delete(
     "/{document_id}",
     response_model=MessageResponse,
@@ -195,6 +200,7 @@ async def delete_document(
     service = DocumentService(db)
     await service.delete_document(document_id, user.tenant_id)
     return MessageResponse(message="Document deleted successfully")
+
 
 @router.post(
     "/{document_id}/versions",
@@ -222,6 +228,7 @@ async def upload_new_version(
         user=user,
         change_note=change_note,
     )
+
 
 @router.get(
     "/{document_id}/versions",
@@ -273,6 +280,7 @@ async def serve_document_file(
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
     )
 
+
 @router.get(
     "/{document_id}/download",
     response_model=DocumentDownloadResponse,
@@ -292,6 +300,7 @@ async def get_download_url(
         version=version,
     )
 
+
 @router.post(
     "/{document_id}/process",
     dependencies=[Depends(limit_editor_work)],
@@ -306,20 +315,21 @@ async def process_document(
 ) -> dict:
     """
     Process a document: extract text, chunk, and prepare for embedding.
-    
+
     This endpoint:
     1. Reads the document file from storage
     2. Extracts text (format-specific)
     3. Splits text into overlapping chunks
     4. Saves chunks to the database
     5. Updates document status to "ready"
-    
+
     Returns 202 Accepted with processing results.
     In production, this would be a background task.
     """
     service = ProcessingService(db)
     result = await service.process_document(document_id, user.tenant_id)
     return result
+
 
 @router.get(
     "/{document_id}/chunks",
@@ -334,6 +344,7 @@ async def get_document_chunks(
     """Get the text chunks extracted from a document."""
     service = ProcessingService(db)
     return await service.get_chunks(document_id, user.tenant_id)
+
 
 @router.get(
     "/{document_id}/processing-status",

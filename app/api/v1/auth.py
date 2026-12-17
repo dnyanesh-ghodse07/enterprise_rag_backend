@@ -29,7 +29,7 @@ from app.schemas.auth import (
     UserLogin,
     UserRegister,
     UserResponse,
-    PasswordChange
+    PasswordChange,
 )
 from app.schemas.invitation import InvitationAccept, InvitationPreview, InvitationTokenBody
 from app.services.auth_service import AuthService
@@ -58,10 +58,10 @@ async def register(
 ) -> TokenResponse:
     """
     Register a new user and organization.
-    
+
     This endpoint is PUBLIC (no authentication required).
     It creates both a tenant and the first admin user.
-    
+
     REQUEST BODY:
     {
         "email": "alice@acme.com",
@@ -72,7 +72,7 @@ async def register(
             "slug": "acme-corp"
         }
     }
-    
+
     RESPONSE:
     {
         "access_token": "eyJhbGciOiJIUzI1NiJ9...",
@@ -102,13 +102,13 @@ async def login(
 ) -> TokenResponse:
     """
     Authenticate and receive tokens.
-    
+
     REQUEST:
     {
         "email": "alice@acme.com",
         "password": "MyStr0ngP@ssword!"
     }
-    
+
     RESPONSE:
     {
         "access_token": "eyJ...",
@@ -116,7 +116,7 @@ async def login(
         "token_type": "bearer",
         "expires_in": 1800
     }
-    
+
     SECURITY NOTES:
     - Returns same error for "user not found" and "wrong password"
     - Rate limiting should be applied to this endpoint (Day 14)
@@ -124,7 +124,7 @@ async def login(
     """
     service = AuthService(db)
     return await service.login(
-        data.email, 
+        data.email,
         data.password,
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
@@ -151,12 +151,12 @@ async def refresh_token(
 ) -> TokenResponse:
     """
     Refresh tokens using token rotation.
-    
+
     REQUEST:
     {
         "refresh_token": "eyJ..."
     }
-    
+
     RESPONSE:
     {
         "access_token": "eyJ... (NEW)",
@@ -207,12 +207,12 @@ async def logout(
 async def get_me(user: CurrentUser) -> UserResponse:
     """
     Get the current authenticated user's profile.
-    
+
     This endpoint demonstrates:
     1. Protected route (requires valid JWT)
     2. CurrentUser dependency (auto-resolves user from JWT)
     3. Response model (UserResponse excludes password)
-    
+
     The 'user' parameter is injected by get_current_user dependency.
     If the JWT is invalid, this function NEVER executes.
     """
@@ -228,23 +228,25 @@ async def get_me(user: CurrentUser) -> UserResponse:
         last_login_at=user.last_login_at,
     )
 
+
 @router.post(
     "/change-password",
     response_model=MessageResponse,
     summary="Change current password",
-        responses={
+    responses={
         200: {"description": "Password changed"},
         401: {"description": "Not authenticated"},
     },
 )
-async def change_password(user: CurrentUser, data: PasswordChange, db: AsyncSession = Depends(get_session),) -> None:
+async def change_password(
+    user: CurrentUser,
+    data: PasswordChange,
+    db: AsyncSession = Depends(get_session),
+) -> None:
     services = AuthService(db)
     await services.change_password(user, data.current_password, data.new_password)
 
-    return MessageResponse(
-        message='Password Changed Successfully !',
-        description=''
-    )
+    return MessageResponse(message="Password Changed Successfully !", description="")
 
 
 @router.post(

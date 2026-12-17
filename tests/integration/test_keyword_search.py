@@ -72,9 +72,7 @@ async def test_matches_words_that_are_apart(db_session, tenant_id, add_chunk):
     assert results.results[0].document_title == "Travel Policy"
 
 
-async def test_long_question_matches_when_some_words_are_missing(
-    tenant_id, add_chunk, search_ids
-):
+async def test_long_question_matches_when_some_words_are_missing(tenant_id, add_chunk, search_ids):
     chunk = await add_chunk(tenant_id, "Policy HR-2024-17 covers trips.")
     await add_chunk(tenant_id, "Office opening hours.")
 
@@ -112,9 +110,7 @@ async def test_query_without_searchable_words_finds_nothing(
     assert await search_ids(query) == []
 
 
-async def test_hides_chunks_the_tenant_must_not_see(
-    db_session, tenant_id, add_chunk, search_ids
-):
+async def test_hides_chunks_the_tenant_must_not_see(db_session, tenant_id, add_chunk, search_ids):
     other_tenant = Tenant(name="Other Organization", slug=f"other-{uuid4().hex}")
     db_session.add(other_tenant)
     await db_session.flush()

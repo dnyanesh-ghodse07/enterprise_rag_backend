@@ -28,7 +28,10 @@ class PipelineExecutor:
         result = await ChunkEmbeddingService(self.db).process_and_index(document, progress)
         return {
             "validate": {"file_size": document.file_size, "mime_type": document.mime_type},
-            "extract": {"text_length": result["total_characters"], "page_count": result["total_pages"]},
+            "extract": {
+                "text_length": result["total_characters"],
+                "page_count": result["total_pages"],
+            },
             "chunk": {"chunks_created": result["chunks_created"]},
             "embed": {"embeddings_generated": result["chunks_embedded"]},
             "index": {"vectors_indexed": result["chunks_embedded"]},

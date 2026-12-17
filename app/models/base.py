@@ -14,7 +14,6 @@ except ImportError:
 
 
 class Base(DeclarativeBase):
-
     pass
 
 
@@ -33,7 +32,9 @@ class TimestampMixin:
 
 
 class BaseModel(Base, TimestampMixin):
-    __abstract__ = True  # will not create a table for this class, but can be inherited by other models
+    __abstract__ = (
+        True  # will not create a table for this class, but can be inherited by other models
+    )
 
     id: Mapped[UUID] = mapped_column(
         primary_key=True,

@@ -14,6 +14,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 class EnvironmentType(StrEnum):
     """Supported deployment environments."""
+
     LOCAL = "local"
     DEVELOPMENT = "development"
     STAGING = "staging"
@@ -41,7 +42,7 @@ class Settings(BaseSettings):
         "http://localhost:3000",  # Next.js dev server
         "http://localhost:5173",
         "http://localhost:8000",  # FastAPI docs
-        'https://enterprise-rag-ui.vercel.app'
+        "https://enterprise-rag-ui.vercel.app",
     ]
 
     # ─── Database ──────────────────────────────────────────────────
@@ -78,7 +79,9 @@ class Settings(BaseSettings):
 
     # -------RAG Settings -------------------
     rag_top_k: int = 5
-    rag_score_threshold: float = 0.2 # min similarity (0.2 is practical for question-to-chunk cosine similarity)
+    rag_score_threshold: float = (
+        0.2  # min similarity (0.2 is practical for question-to-chunk cosine similarity)
+    )
 
     # ─── Qdrant Settings ─────────────────────────────────────
     qdrant_url: str = Field(
@@ -120,36 +123,36 @@ class Settings(BaseSettings):
     )
 
     # ─── Chunking Settings ────────────────────────────────────
-    chunk_size: int = 500         # Target chunk size in tokens
-    chunk_overlap: int = 50       # Overlap between chunks in tokens
+    chunk_size: int = 500  # Target chunk size in tokens
+    chunk_overlap: int = 50  # Overlap between chunks in tokens
     max_chunks_per_document: int = 5000  # Safety limit
-    
+
     # ─── Search Settings ──────────────────────────────────────
     search_score_threshold: float = 0.2  # Minimum similarity score (0.0 - 1.0)
-    
+
     # Processing
     max_extraction_size_mb: int = 100  # Max file size for extraction
 
     # ─── Pipeline Settings ───────────────────────────────────
     pipeline_max_retries: int = 3
-    pipeline_base_delay_seconds: float = 2.0   # Base delay for exponential backoff
-    pipeline_max_delay_seconds: float = 60.0   # Cap on backoff delay
-    pipeline_max_concurrent_jobs: int = 5      # Max parallel jobs per worker
+    pipeline_base_delay_seconds: float = 2.0  # Base delay for exponential backoff
+    pipeline_max_delay_seconds: float = 60.0  # Cap on backoff delay
+    pipeline_max_concurrent_jobs: int = 5  # Max parallel jobs per worker
     pipeline_job_timeout_seconds: int = Field(default=600, gt=0)
-    
+
     # ─── Rate Limiting ───────────────────────────────────────
     rate_limit_requests_per_minute: int = Field(
-        default=60, gt=0,
+        default=60,
+        gt=0,
         validation_alias=AliasChoices("rate_limit_requests_per_minute", "rate_limit_per_minute"),
     )
     rate_limit_uploads_per_hour: int = Field(default=20, gt=0)
     rate_limit_ai_requests_per_minute: int = Field(default=30, gt=0)
     daily_query_ip_limit_enabled: bool = True
-    
+
     # ─── Webhook Settings ────────────────────────────────────
     webhook_timeout_seconds: int = 10
     webhook_max_retries: int = 3
-
 
     @property
     def max_upload_size_bytes(self) -> int:
@@ -171,12 +174,13 @@ class Settings(BaseSettings):
         if (url.host or "").endswith(".neon.tech"):
             # asyncpg cannot consume libpq's channel_binding parameter. Verify
             # the Neon hostname and certificate with the system trust store.
-            return url.difference_update_query(
-                ["ssl", "sslmode", "sslrootcert", "channel_binding"]
-            )
+            return url.difference_update_query(["ssl", "sslmode", "sslrootcert", "channel_binding"])
 
         ssl = url.query.get("ssl", url.query.get("sslmode"))
-        if ssl is None and self.environment in (EnvironmentType.STAGING, EnvironmentType.PRODUCTION):
+        if ssl is None and self.environment in (
+            EnvironmentType.STAGING,
+            EnvironmentType.PRODUCTION,
+        ):
             ssl = "require"
         if ssl is not None:
             ssl = {"true": "require", "false": "disable"}.get(ssl, ssl)
@@ -199,7 +203,11 @@ class Settings(BaseSettings):
             return self.qdrant_url.rstrip("/")
         https = self.qdrant_https
         if https is None:
-            https = bool(self.qdrant_api_key) and self.qdrant_host not in ("localhost", "127.0.0.1", "::1")
+            https = bool(self.qdrant_api_key) and self.qdrant_host not in (
+                "localhost",
+                "127.0.0.1",
+                "::1",
+            )
         scheme = "https" if https else "http"
         host = self.qdrant_host
         if ":" in host and not host.startswith("["):
@@ -220,9 +228,17 @@ class Settings(BaseSettings):
     def validate_qdrant_url(cls, value: str) -> str:
         if value:
             url = urlsplit(value)
-            if (url.scheme not in {"http", "https"} or not url.hostname
-                    or url.username or url.password or url.query or url.fragment):
-                raise ValueError("QDRANT_URL must be an HTTP(S) base URL without credentials or a query")
+            if (
+                url.scheme not in {"http", "https"}
+                or not url.hostname
+                or url.username
+                or url.password
+                or url.query
+                or url.fragment
+            ):
+                raise ValueError(
+                    "QDRANT_URL must be an HTTP(S) base URL without credentials or a query"
+                )
         return value
 
     @field_validator("storage_backend")
@@ -247,9 +263,11 @@ class Settings(BaseSettings):
             return self
 
         endpoint = urlsplit(self.s3_endpoint_url)
-        schemes = {"https"} if self.environment in (
-            EnvironmentType.STAGING, EnvironmentType.PRODUCTION
-        ) else {"http", "https"}
+        schemes = (
+            {"https"}
+            if self.environment in (EnvironmentType.STAGING, EnvironmentType.PRODUCTION)
+            else {"http", "https"}
+        )
         if (
             endpoint.scheme not in schemes
             or not endpoint.hostname
@@ -276,10 +294,15 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must be a random string of at least 32 characters")
         if not self.openai_api_key.strip() or self.openai_api_key == "sk-your-key-here":
             raise ValueError("OPENAI_API_KEY must be set in staging and production")
-        if not self.database_url.strip() or self.database_url == Settings.model_fields["database_url"].default:
+        if (
+            not self.database_url.strip()
+            or self.database_url == Settings.model_fields["database_url"].default
+        ):
             raise ValueError("DATABASE_URL must point to the deployment database")
         if not self.qdrant_url and (not self.qdrant_host or self.qdrant_host == "localhost"):
-            raise ValueError("QDRANT_URL or QDRANT_HOST must identify the deployment Qdrant instance")
+            raise ValueError(
+                "QDRANT_URL or QDRANT_HOST must identify the deployment Qdrant instance"
+            )
         return self
 
 
@@ -289,7 +312,8 @@ class LocalSettings(Settings):
     log_format: str = "text"
     daily_query_ip_limit_enabled: bool = False
     rate_limit_requests_per_minute: int = Field(
-        default=300, gt=0,
+        default=300,
+        gt=0,
         validation_alias=AliasChoices("rate_limit_requests_per_minute", "rate_limit_per_minute"),
     )
 
@@ -319,7 +343,9 @@ def get_settings(env: str | None = None) -> Settings:
     try:
         environment = EnvironmentType(_ENVIRONMENT_ALIASES.get(name, name))
     except ValueError:
-        raise ValueError("APP_ENV must be local, development, staging, production, or testing") from None
+        raise ValueError(
+            "APP_ENV must be local, development, staging, production, or testing"
+        ) from None
 
     if environment == EnvironmentType.LOCAL:
         return LocalSettings(

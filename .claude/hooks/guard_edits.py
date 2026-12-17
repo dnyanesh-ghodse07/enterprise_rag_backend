@@ -16,10 +16,15 @@ def check(path: Path, root: Path) -> tuple[str, str] | None:
     if path.name.startswith(".env") and not path.name.endswith(".example"):
         return "ask", f"{relative} holds real credentials and is not in git."
     if relative.parent.as_posix() == "alembic/versions" and path.suffix == ".py":
-        committed = subprocess.run(
-            ["git", "cat-file", "-e", f"HEAD:./{relative.as_posix()}"],
-            cwd=root, capture_output=True, check=False,
-        ).returncode == 0
+        committed = (
+            subprocess.run(
+                ["git", "cat-file", "-e", f"HEAD:./{relative.as_posix()}"],
+                cwd=root,
+                capture_output=True,
+                check=False,
+            ).returncode
+            == 0
+        )
         if committed:
             return "ask", (
                 "This migration is committed and may already be applied. "
@@ -36,11 +41,17 @@ def main() -> None:
     root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or event["cwd"]).resolve()
     if result := check((root / file_path).resolve(), root):
         decision, reason = result
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": decision,
-            "permissionDecisionReason": reason,
-        }}))
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": decision,
+                        "permissionDecisionReason": reason,
+                    }
+                }
+            )
+        )
 
 
 main()

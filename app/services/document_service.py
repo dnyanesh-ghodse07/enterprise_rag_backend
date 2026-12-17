@@ -45,7 +45,7 @@ from app.schemas.document import (
     DocumentUpdate,
     DocumentUploadResponse,
     DocumentVersionResponse,
-    DocumentStatsResponse
+    DocumentStatsResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -129,9 +129,7 @@ class DocumentService:
         checksum = self.validator.compute_checksum(file_content)
 
         # ─── Step 4: Determine MIME type ─────────────────────
-        mime_type = content_type or EXTENSION_TO_MIME.get(
-            ext, "application/octet-stream"
-        )
+        mime_type = content_type or EXTENSION_TO_MIME.get(ext, "application/octet-stream")
         # Normalize MIME type (remove charset and other params)
         mime_type = mime_type.split(";")[0].strip()
 
@@ -248,8 +246,7 @@ class DocumentService:
         if search:
             search_pattern = f"%{search}%"
             query = query.where(
-                Document.title.ilike(search_pattern)
-                | Document.filename.ilike(search_pattern)
+                Document.title.ilike(search_pattern) | Document.filename.ilike(search_pattern)
             )
 
         # Count total matching documents
@@ -259,9 +256,7 @@ class DocumentService:
 
         # Apply pagination
         offset = (page - 1) * page_size
-        query = (
-            query.order_by(Document.created_at.desc()).offset(offset).limit(page_size)
-        )
+        query = query.order_by(Document.created_at.desc()).offset(offset).limit(page_size)
 
         result = await self.db.execute(query)
         documents = result.scalars().all()
@@ -413,11 +408,13 @@ class DocumentService:
         """
         # Find existing document
         result = await self.db.execute(
-            select(Document).where(
+            select(Document)
+            .where(
                 Document.id == document_id,
                 Document.tenant_id == user.tenant_id,
                 Document.is_active == True,  # noqa: E712
-            ).with_for_update(of=Document)
+            )
+            .with_for_update(of=Document)
         )
         doc = result.scalar_one_or_none()
 
@@ -663,9 +660,7 @@ class DocumentService:
         doc.status = DocumentStatus.ARCHIVED
         await self.db.commit()
 
-    async def get_document_stats(
-        self, tenant_id: UUID
-    ) -> DocumentStatsResponse:
+    async def get_document_stats(self, tenant_id: UUID) -> DocumentStatsResponse:
         """
         Get document statistics for the tenant.
         """
@@ -685,34 +680,34 @@ class DocumentService:
 
         if total == 0:
             raise NotFoundError(
-                resource="Documents",
-                identifier=str(tenant_id),
-                details={tenant_id: str(tenant_id)}
+                resource="Documents", identifier=str(tenant_id), details={tenant_id: str(tenant_id)}
             )
 
         status_rows = await self.db.execute(
             select(
-                cast(Document.status, String).label('status'),
+                cast(Document.status, String).label("status"),
                 func.count(Document.id).label("count"),
-            ).where(
+            )
+            .where(
                 Document.tenant_id == tenant_id,
                 Document.is_active == True,  # noqa: E712
-            ).group_by(Document.status)
+            )
+            .group_by(Document.status)
         )
 
-        count_by_status: dict[str, int] = {
-            r.status: int(r.count) for r in status_rows
-        }
+        count_by_status: dict[str, int] = {r.status: int(r.count) for r in status_rows}
 
         collection_rows = await self.db.execute(
             select(
-                cast(Document.collection_id, String).label('collection_id'),
+                cast(Document.collection_id, String).label("collection_id"),
                 func.count(Document.id).label("count"),
-            ).where(
+            )
+            .where(
                 Document.tenant_id == tenant_id,
                 Document.is_active == True,  # noqa: E712
-                Document.collection_id != None, # noqa: E712
-            ).group_by(Document.collection_id)
+                Document.collection_id != None,  # noqa: E712
+            )
+            .group_by(Document.collection_id)
         )
 
         counts_by_collection: dict[str, int] = {

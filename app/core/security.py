@@ -195,9 +195,7 @@ def decode_token(token: str) -> dict[str, Any]:
       5. Return the payload
     """
     try:
-        payload = jwt.decode(
-            token, settings.secret_key, algorithms=[settings.algorithm]
-        )
+        payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
         return payload
     except JWTError as e:
         raise JWTError(f"Token verification failed: {str(e)}")

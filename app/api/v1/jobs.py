@@ -35,13 +35,13 @@ async def start_processing(
 ) -> dict:
     """Start processing a document. Returns immediately with job ID."""
     service = PipelineService(db)
-    
+
     job = await service.start_processing(
         document_id=document_id,
         user_id=user.id,
         tenant_id=user.tenant_id,
     )
-    
+
     return {
         "job_id": str(job.id),
         "status": job.status,
@@ -62,10 +62,10 @@ async def get_job_status(
     """Get detailed status of a processing job."""
     service = PipelineService(db)
     status = await service.get_job_status(job_id, user.tenant_id)
-    
+
     if not status:
         raise NotFoundError("Job", job_id)
-    
+
     return status
 
 
@@ -102,11 +102,11 @@ async def cancel_job(
     """Cancel a queued or processing job."""
     service = PipelineService(db)
     success = await service.cancel_job(job_id, user.id, user.tenant_id)
-    
+
     if not success:
         raise HTTPException(
             status_code=400,
             detail="Job cannot be cancelled (already completed, failed, or not found)",
         )
-    
+
     return {"status": "cancelled", "job_id": str(job_id)}

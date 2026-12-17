@@ -36,9 +36,7 @@ class ProcessingTrace:
 
     def used(self, method: str) -> bool:
         """Return whether the method ran and did not fall back."""
-        return any(
-            step.method == method and step.status == "completed" for step in self.steps
-        )
+        return any(step.method == method and step.status == "completed" for step in self.steps)
 
     @property
     def search_type(self) -> str | None:
@@ -49,9 +47,7 @@ class ProcessingTrace:
 
     def to_dict(self) -> dict:
         """Return the steps and the distinct methods that ran, in order of use."""
-        methods = dict.fromkeys(
-            step.method for step in self.steps if step.status != "skipped"
-        )
+        methods = dict.fromkeys(step.method for step in self.steps if step.status != "skipped")
         return {
             "methods_used": list(methods),
             "steps": [asdict(step) for step in self.steps],

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 class SearchRequest(BaseModel):
     """Schema for search queries."""
+
     query: str = Field(
         ...,
         min_length=1,
@@ -37,6 +38,7 @@ class SearchRequest(BaseModel):
 
 class SearchResultItem(BaseModel):
     """A single search result."""
+
     chunk_id: str
     document_id: str
     content: str
@@ -51,6 +53,7 @@ class SearchResultItem(BaseModel):
 
 class SearchResponse(BaseModel):
     """Search results response."""
+
     results: list[SearchResultItem]
     query: str
     total_found: int
@@ -60,4 +63,5 @@ class SearchResponse(BaseModel):
 
 class EmbedDocumentRequest(BaseModel):
     """Request to embed a document's chunks."""
+
     document_id: UUID = Field(..., description="Document to embed")

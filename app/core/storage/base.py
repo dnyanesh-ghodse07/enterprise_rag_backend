@@ -36,7 +36,5 @@ class StorageBackend(ABC):
     async def check_ready(self) -> None:
         """Raise if the configured storage is unavailable."""
 
-    def generate_key(
-        self, tenant_id: str, document_id: str, version: int, filename: str
-    ) -> str:
+    def generate_key(self, tenant_id: str, document_id: str, version: int, filename: str) -> str:
         return f"tenants/{tenant_id}/documents/{document_id}/v{version}/{filename}"
