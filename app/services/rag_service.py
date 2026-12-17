@@ -60,10 +60,25 @@ def _merge_by_rank(result_lists: list[list[SearchResult]]) -> list[SearchResult]
     ]
 
 
+def _format_sources(results: list[SearchResult]) -> list[dict]:
+    """Describe the chunks given to the model; index matches the citation number."""
+    return [
+        {
+            "index": i,
+            "document_id": r.document_id,
+            "document_title": r.document_title,
+            "page_number": r.page_number,
+            "section_heading": r.section_heading,
+            "relevance_score": round(r.score, 3),
+        }
+        for i, r in enumerate(results, 1)
+    ]
+
+
 class RAGService:
     """
     Enhanced RAG service with query intelligence.
-    
+
     Pipeline:
     1. Classify query → determine strategy
     2. Rewrite query → improve search quality
@@ -72,7 +87,7 @@ class RAGService:
     5. Generate → LLM with optimized context
     6. Persist → save to conversation history
     """
-    
+
     def __init__(self, db: AsyncSession):
         self.db = db
         self.search = SearchService(db)
@@ -82,7 +97,7 @@ class RAGService:
         self.router = QueryRouter()
         self.compressor = ContextualCompressor()
         self.hyde = HyDEGenerator()
-    
+
     async def ask(
         self,
         question: str,
@@ -93,7 +108,7 @@ class RAGService:
     ) -> dict:
         """
         Ask a question with intelligent query processing.
-        
+
         Enhanced flow:
         1. Load conversation
         2. Route query (classify + rewrite + plan)
@@ -103,21 +118,19 @@ class RAGService:
         6. Save history
         """
         start_time = time.time()
-        
+
         # ─── Step 1: Load conversation ────────────────────────
         conversation = await self.conversation_svc.get_or_create(
             conversation_id=conversation_id,
             user_id=user_id,
             tenant_id=tenant_id,
         )
-        
-        chat_history = self.conversation_svc.get_history_as_messages(
-            conversation
-        )
-        
+
+        chat_history = self.conversation_svc.get_history_as_messages(conversation)
+
         # ─── Step 2: Route query ──────────────────────────────
         plan = await self.router.plan(question, chat_history)
-        
+
         logger.info(
             f"Query plan: type={plan.classification.query_type.value}, "
             f"chunks={plan.num_chunks}, "
@@ -125,7 +138,7 @@ class RAGService:
             f"hyde={plan.use_hyde}, "
             f"compress={plan.use_compression}"
         )
-        
+
         # ─── Step 3: Handle non-retrieval queries ─────────────
         direct_response = await self._direct_response(plan, tenant_id)
         if direct_response:
@@ -141,45 +154,45 @@ class RAGService:
                 content=direct_response,
             )
             await self.db.commit()
-            
+
             return {
                 "answer": direct_response,
                 "conversation_id": str(conversation.id),
                 "sources": [],
                 "metadata": self._metadata(plan, conversation.id, start_time),
             }
-        
+
         # ─── Step 4: Execute retrieval ────────────────────────
         all_results = await self._execute_retrieval(
             plan=plan,
             tenant_id=tenant_id,
             document_ids=document_ids,
         )
-        
+
         # ─── Step 5: Post-process results ─────────────────────
         all_results = await self._compress(plan, all_results)
-        
+
         # Limit to planned chunk count
-        final_results = all_results[:plan.num_chunks]
-        
+        final_results = all_results[: plan.num_chunks]
+
         # ─── Step 6: Build prompt and generate ────────────────
-        messages = self.prompt_builder.build(
+        prompt = self.prompt_builder.build(
             question=plan.rewritten_query,
             search_results=final_results,
             chat_history=chat_history,
         )
-        
+
         with plan.trace.step("generate_answer", method="llm_completion") as step:
             llm_response = await self.llm.generate(
-                messages=messages,
+                messages=prompt.messages,
                 temperature=plan.temperature,
                 max_tokens=settings.llm_max_tokens,
             )
             step.details = {
                 "temperature": plan.temperature,
-                "context_chunks": len(final_results),
+                "context_chunks": len(prompt.results),
             }
-        
+
         # ─── Step 7: Save to history ──────────────────────────
         await self.conversation_svc.add_message(
             conversation=conversation,
@@ -190,33 +203,22 @@ class RAGService:
             conversation=conversation,
             role="assistant",
             content=llm_response.content,
-            sources_used=len(final_results),
+            sources_used=len(prompt.results),
             model_used=llm_response.model,
         )
         await self.db.commit()
-        
+
         # ─── Step 8: Format response ─────────────────────────
-        sources = [
-            {
-                "index": i + 1,
-                "document_id": r.document_id,
-                "document_title": r.document_title,
-                "page_number": r.page_number,
-                "section_heading": r.section_heading,
-                "relevance_score": round(r.score, 3),
-            }
-            for i, r in enumerate(final_results)
-        ]
-        
         return {
             "answer": llm_response.content,
             "conversation_id": str(conversation.id),
-            "sources": sources,
+            # Only the chunks that fit in the prompt
+            "sources": _format_sources(prompt.results),
             "metadata": self._metadata(
-                plan, conversation.id, start_time, final_results, llm_response
+                plan, conversation.id, start_time, prompt.results, llm_response
             ),
         }
-    
+
     @staticmethod
     def _metadata(
         plan: QueryPlan,
@@ -235,7 +237,7 @@ class RAGService:
             conversation_id,
             json.dumps(plan.trace.to_dict()),
         )
-        
+
         was_rewritten = plan.rewritten_query != plan.original_query
         metadata = ChatMetadata(
             query_type=plan.classification.query_type.value,
@@ -256,10 +258,8 @@ class RAGService:
                 cost_estimate_usd=round(llm_response.cost_estimate, 6),
             )
         return metadata.model_dump()
-    
-    async def _direct_response(
-        self, plan: QueryPlan, tenant_id: UUID
-    ) -> str | None:
+
+    async def _direct_response(self, plan: QueryPlan, tenant_id: UUID) -> str | None:
         """Return the answer for queries that need no retrieval, else None."""
         if plan.classification.query_type == QueryType.META:
             with plan.trace.step("list_documents", method="document_lookup"):
@@ -298,16 +298,16 @@ class RAGService:
     ) -> list[SearchResult]:
         """
         Execute the retrieval strategy defined in the query plan.
-        
+
         Supports:
         - Hybrid search (meaning and keywords) for each planned query
         - Multi-query search (union of multiple queries)
         - HyDE-enhanced search
-        
+
         Returns unique chunks, best first.
         """
         result_lists: list[list[SearchResult]] = []
-        
+
         for query in plan.search_queries:
             with plan.trace.step("search", method="hybrid") as step:
                 results = await self.search.hybrid_search(
@@ -326,17 +326,15 @@ class RAGService:
                     **results.details,
                 }
             result_lists.append(results.results)
-        
+
         if plan.use_hyde:
             # HyDE: embed hypothetical answer instead of question
             with plan.trace.step("search", method="hyde") as step:
-                hyde_vector, hypothetical = await self.hyde.get_hyde_embedding(
-                    plan.rewritten_query
-                )
+                hyde_vector, hypothetical = await self.hyde.get_hyde_embedding(plan.rewritten_query)
                 if hypothetical == plan.rewritten_query:
                     # Generation failed, so the question itself was embedded
                     step.status = "fallback"
-                
+
                 results = await self.search.vector_search(
                     query_vector=hyde_vector,
                     tenant_id=tenant_id,
@@ -348,7 +346,7 @@ class RAGService:
                     "chunks_found": len(results.results),
                 }
             result_lists.append(results.results)
-        
+
         with plan.trace.step("merge_results", method="rank_merge") as step:
             merged = _merge_by_rank(result_lists)
             step.details = {
@@ -357,14 +355,12 @@ class RAGService:
                 "chunk_limit": plan.num_chunks,
             }
         return merged
-    
-    async def _compress(
-        self, plan: QueryPlan, results: list[SearchResult]
-    ) -> list[SearchResult]:
+
+    async def _compress(self, plan: QueryPlan, results: list[SearchResult]) -> list[SearchResult]:
         """Keep only the relevant parts of each chunk, if the plan asks for it."""
         if not plan.use_compression or not results:
             return results
-        
+
         with plan.trace.step("compress_context", method="llm_extraction") as step:
             compressed = await self.compressor.compress(plan.rewritten_query, results)
             step.details = {
@@ -374,7 +370,7 @@ class RAGService:
                 "characters_after": sum(len(r.content) for r in compressed),
             }
         return compressed
-    
+
     async def ask_stream(
         self,
         question: str,
@@ -385,102 +381,98 @@ class RAGService:
     ) -> AsyncIterator[str]:
         """
         Stream version of ask with query intelligence.
-        
+
         Same query planning but with streamed LLM output.
         """
         start_time = time.time()
-        
+
         # ─── Steps 1-5: Same as complete mode ─────────────────
         conversation = await self.conversation_svc.get_or_create(
             conversation_id=conversation_id,
             user_id=user_id,
             tenant_id=tenant_id,
         )
-        
-        chat_history = self.conversation_svc.get_history_as_messages(
-            conversation
-        )
-        
+
+        chat_history = self.conversation_svc.get_history_as_messages(conversation)
+
         plan = await self.router.plan(question, chat_history)
-        
+
         # Send query plan info
         yield f"data: {json.dumps({'type': 'plan', 'query_type': plan.classification.query_type.value, 'rewritten_query': plan.rewritten_query})}\n\n"
-        
+
         # Handle non-retrieval queries
         direct_response = await self._direct_response(plan, tenant_id)
         if direct_response:
             await self.conversation_svc.add_message(
-                conversation=conversation, role="user", content=question,
+                conversation=conversation,
+                role="user",
+                content=question,
             )
             await self.conversation_svc.add_message(
-                conversation=conversation, role="assistant",
+                conversation=conversation,
+                role="assistant",
                 content=direct_response,
             )
             await self.db.commit()
-            
+
             yield f"data: {json.dumps({'type': 'token', 'content': direct_response})}\n\n"
             metadata = self._metadata(plan, conversation.id, start_time)
             yield f"data: {json.dumps({'type': 'done', 'conversation_id': str(conversation.id), 'metadata': metadata})}\n\n"
             return
-        
+
         # Execute retrieval
         all_results = await self._execute_retrieval(
-            plan=plan, tenant_id=tenant_id, document_ids=document_ids,
+            plan=plan,
+            tenant_id=tenant_id,
+            document_ids=document_ids,
         )
-        
+
         all_results = await self._compress(plan, all_results)
-        
+
         # Limit to planned chunk count
-        final_results = all_results[:plan.num_chunks]
-        
-        # Send sources
-        sources = [
-            {
-                "index": i + 1,
-                "document_id": r.document_id,
-                "document_title": r.document_title,
-                "page_number": r.page_number,
-                "section_heading": r.section_heading,
-                "relevance_score": round(r.score, 3),
-            }
-            for i, r in enumerate(final_results)
-        ]
-        yield f"data: {json.dumps({'type': 'sources', 'sources': sources})}\n\n"
-        
-        # Build prompt and stream
-        messages = self.prompt_builder.build(
+        final_results = all_results[: plan.num_chunks]
+
+        prompt = self.prompt_builder.build(
             question=plan.rewritten_query,
             search_results=final_results,
             chat_history=chat_history,
         )
-        
+
+        # Send only the sources that fit in the prompt
+        sources = _format_sources(prompt.results)
+        yield f"data: {json.dumps({'type': 'sources', 'sources': sources})}\n\n"
+
         full_response = []
         with plan.trace.step("generate_answer", method="llm_stream") as step:
             step.details = {
                 "temperature": plan.temperature,
-                "context_chunks": len(final_results),
+                "context_chunks": len(prompt.results),
             }
             async for token in self.llm.stream(
-                messages=messages,
+                messages=prompt.messages,
                 temperature=plan.temperature,
                 max_tokens=settings.llm_max_tokens,
             ):
                 full_response.append(token)
                 yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
-        
+
         # Save to history
         complete_answer = "".join(full_response)
         await self.conversation_svc.add_message(
-            conversation=conversation, role="user", content=question,
+            conversation=conversation,
+            role="user",
+            content=question,
         )
         await self.conversation_svc.add_message(
-            conversation=conversation, role="assistant",
-            content=complete_answer, sources_used=len(final_results),
+            conversation=conversation,
+            role="assistant",
+            content=complete_answer,
+            sources_used=len(prompt.results),
             model_used=settings.llm_model,
         )
         await self.db.commit()
-        
+
         metadata = self._metadata(
-            plan, conversation.id, start_time, final_results, self.llm.last_stream
+            plan, conversation.id, start_time, prompt.results, self.llm.last_stream
         )
         yield f"data: {json.dumps({'type': 'done', 'conversation_id': str(conversation.id), 'metadata': metadata})}\n\n"
