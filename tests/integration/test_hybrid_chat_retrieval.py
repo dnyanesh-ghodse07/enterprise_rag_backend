@@ -6,11 +6,13 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
 from app.core.exceptions import ExternalServiceError
-from app.core.llm import LLMResponse
+from app.core.llm import LLMResponse, PromptBuilder, prompt_builder
 from app.core.vector_store import SearchResult, SearchResults
 from app.models import Document
+from app.models.conversation import Message
 from app.models.document_chunk import DocumentChunk
 from app.services.search_service import SearchService
 
@@ -45,9 +47,7 @@ def vector_search(monkeypatch, test_user):
     answer = LLMResponse(
         content="Answer", model="test", input_tokens=1000, output_tokens=100, total_tokens=1100
     )
-    llm = MagicMock(
-        generate=AsyncMock(return_value=answer), stream=_stream, last_stream=answer
-    )
+    llm = MagicMock(generate=AsyncMock(return_value=answer), stream=_stream, last_stream=answer)
     monkeypatch.setattr("app.core.llm.openai_client.AsyncOpenAI", MagicMock())
     monkeypatch.setattr("app.core.query_intelligence.hyde.EmbeddingService", lambda: embedder)
     monkeypatch.setattr("app.core.query_intelligence.hyde.OpenAIClient", lambda **_: llm)
@@ -107,9 +107,7 @@ async def _source_titles(client, headers, stream=False, document_ids=None):
         sources = response.json()["sources"]
     else:
         events = [
-            json.loads(line.removeprefix("data: "))
-            for line in response.text.splitlines()
-            if line
+            json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line
         ]
         sources = next(event["sources"] for event in events if event["type"] == "sources")
     assert len(sources) <= 3
@@ -174,6 +172,26 @@ async def test_metadata_summarizes_the_request(client, auth_headers, add_documen
 
 
 @pytest.mark.parametrize("stream", [False, True])
+async def test_only_sources_in_the_prompt_are_reported(
+    client, auth_headers, db_session, add_document, monkeypatch, stream
+):
+    await add_document("Error Codes", "ERR-4021 means the payment timed out.")
+    # Every context entry costs 10 tokens, so only one of three fits
+    monkeypatch.setattr(prompt_builder.settings, "max_context_tokens", 15)
+    monkeypatch.setattr(PromptBuilder, "count_tokens", lambda _self, _text: 10)
+
+    titles = await _source_titles(client, auth_headers, stream)
+    metadata = await _metadata(client, auth_headers, stream)
+
+    assert len(titles) == 1
+    assert metadata["chunks_retrieved"] == 1
+    saved = await db_session.scalars(
+        select(Message.sources_used).where(Message.role == "assistant")
+    )
+    assert saved.all() == [1, 1]
+
+
+@pytest.mark.parametrize("stream", [False, True])
 async def test_metadata_reports_the_keyword_fallback(
     client, auth_headers, add_document, monkeypatch, stream
 ):
@@ -192,9 +210,7 @@ async def test_metadata_reports_the_keyword_fallback(
 @pytest.mark.parametrize("stream", [False, True])
 async def test_metadata_does_not_report_a_failed_hyde(client, auth_headers, monkeypatch, stream):
     failing_llm = MagicMock(generate=AsyncMock(side_effect=RuntimeError("down")))
-    monkeypatch.setattr(
-        "app.core.query_intelligence.hyde.OpenAIClient", lambda **_: failing_llm
-    )
+    monkeypatch.setattr("app.core.query_intelligence.hyde.OpenAIClient", lambda **_: failing_llm)
 
     metadata = await _metadata(client, auth_headers, stream)
 
@@ -202,9 +218,7 @@ async def test_metadata_does_not_report_a_failed_hyde(client, auth_headers, monk
 
 
 def _helper_llm(content):
-    return lambda **_: MagicMock(
-        generate=AsyncMock(return_value=SimpleNamespace(content=content))
-    )
+    return lambda **_: MagicMock(generate=AsyncMock(return_value=SimpleNamespace(content=content)))
 
 
 @pytest.mark.parametrize("stream", [False, True])

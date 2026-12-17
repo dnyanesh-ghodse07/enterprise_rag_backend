@@ -101,12 +101,15 @@ class InvitationService:
         await self.db.refresh(invitation)
         await self.db.commit()
 
-        logger.info("tenant.invitation.created", extra={
-            "invitation_id": invitation.id,
-            "tenant_id": admin.tenant_id,
-            "invited_by": admin.id,
-            "role": data.role,
-        })
+        logger.info(
+            "tenant.invitation.created",
+            extra={
+                "invitation_id": invitation.id,
+                "tenant_id": admin.tenant_id,
+                "invited_by": admin.id,
+                "role": data.role,
+            },
+        )
         return InvitationCreatedResponse(**_to_response(invitation).model_dump(), token=token)
 
     async def list_for_tenant(self, admin: User) -> list[InvitationResponse]:
@@ -132,9 +135,14 @@ class InvitationService:
 
         invitation.revoked_at = datetime.now(timezone.utc)
         await self.db.commit()
-        logger.info("tenant.invitation.revoked", extra={
-            "invitation_id": invitation.id, "tenant_id": admin.tenant_id, "revoked_by": admin.id,
-        })
+        logger.info(
+            "tenant.invitation.revoked",
+            extra={
+                "invitation_id": invitation.id,
+                "tenant_id": admin.tenant_id,
+                "revoked_by": admin.id,
+            },
+        )
 
     # ─── Invitee side (public, token-authenticated) ───────────
 
@@ -180,9 +188,14 @@ class InvitationService:
         tokens = await AuthService(self.db).issue_session(user)
         await self.db.commit()
 
-        logger.info("tenant.invitation.accepted", extra={
-            "invitation_id": invitation.id, "tenant_id": invitation.tenant_id, "user_id": user.id,
-        })
+        logger.info(
+            "tenant.invitation.accepted",
+            extra={
+                "invitation_id": invitation.id,
+                "tenant_id": invitation.tenant_id,
+                "user_id": user.id,
+            },
+        )
         return tokens
 
     # ─── Helpers ──────────────────────────────────────────────

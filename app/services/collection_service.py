@@ -126,7 +126,7 @@ class CollectionService:
         if not coll:
             raise NotFoundError(
                 resource="Collection not found",
-                identifier='Collection',
+                identifier="Collection",
                 details={"collection_id": str(collection_id), "tenant_id": str(tenant_id)},
             )
 
@@ -170,7 +170,7 @@ class CollectionService:
         if not coll:
             raise NotFoundError(
                 resource="Collection not found",
-                identifier='Collection',
+                identifier="Collection",
                 details={"collection_id": str(collection_id), "tenant_id": str(tenant_id)},
             )
 
@@ -205,7 +205,7 @@ class CollectionService:
         if not coll:
             raise NotFoundError(
                 resource="Collection not found",
-                identifier='Collection',
+                identifier="Collection",
                 details={"document_id": str(collection_id)},
             )
 

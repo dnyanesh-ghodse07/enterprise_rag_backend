@@ -1,4 +1,5 @@
 """Query intelligence package."""
+
 from app.core.query_intelligence.classifier import (
     QueryClassification,
     QueryType,

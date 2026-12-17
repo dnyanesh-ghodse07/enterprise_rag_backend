@@ -24,7 +24,9 @@ PASSWORD = "Str0ngPassword"
 
 
 async def _invite(client: AsyncClient, headers: dict, email="bob@example.com", role="editor"):
-    res = await client.post("/api/v1/users/invitations", json={"email": email, "role": role}, headers=headers)
+    res = await client.post(
+        "/api/v1/users/invitations", json={"email": email, "role": role}, headers=headers
+    )
     assert res.status_code == 201, res.text
     return res.json()
 
@@ -38,8 +40,12 @@ async def _accept(client: AsyncClient, token: str, name="Bob"):
 
 async def _make_user(db_session, tenant_id, email, role=UserRole.VIEWER) -> tuple[User, dict]:
     user = User(
-        id=uuid4(), email=email, hashed_password=hash_password(PASSWORD),
-        full_name=email.split("@")[0], tenant_id=tenant_id, role=role,
+        id=uuid4(),
+        email=email,
+        hashed_password=hash_password(PASSWORD),
+        full_name=email.split("@")[0],
+        tenant_id=tenant_id,
+        role=role,
     )
     db_session.add(user)
     await db_session.flush()
@@ -77,7 +83,9 @@ class TestInviteAndAccept:
         assert me.json()["email"] == "bob@example.com"
 
         # Invitee can now log in normally
-        login = await client.post("/api/v1/auth/login", json={"email": "bob@example.com", "password": PASSWORD})
+        login = await client.post(
+            "/api/v1/auth/login", json={"email": "bob@example.com", "password": PASSWORD}
+        )
         assert login.status_code == 200
 
         listed = await client.get("/api/v1/users/invitations", headers=auth_headers)
@@ -140,7 +148,9 @@ class TestInviteAndAccept:
         )
         assert res.status_code == 422
 
-    async def test_inactive_tenant_invite_rejected(self, client: AsyncClient, auth_headers, test_user, db_session):
+    async def test_inactive_tenant_invite_rejected(
+        self, client: AsyncClient, auth_headers, test_user, db_session
+    ):
         token = (await _invite(client, auth_headers))["token"]
         test_user["tenant"].is_active = False
         await db_session.flush()
@@ -149,9 +159,15 @@ class TestInviteAndAccept:
 
 class TestInvitationAuthorization:
     @pytest.mark.parametrize("role", [UserRole.VIEWER, UserRole.EDITOR])
-    async def test_non_admin_cannot_invite_or_list(self, client: AsyncClient, test_user, db_session, role):
-        _, headers = await _make_user(db_session, test_user["tenant"].id, f"{role.value}@example.com", role)
-        res = await client.post("/api/v1/users/invitations", json={"email": "x@example.com"}, headers=headers)
+    async def test_non_admin_cannot_invite_or_list(
+        self, client: AsyncClient, test_user, db_session, role
+    ):
+        _, headers = await _make_user(
+            db_session, test_user["tenant"].id, f"{role.value}@example.com", role
+        )
+        res = await client.post(
+            "/api/v1/users/invitations", json={"email": "x@example.com"}, headers=headers
+        )
         assert res.status_code == 403
         res = await client.get("/api/v1/users/invitations", headers=headers)
         assert res.status_code == 403
@@ -171,29 +187,43 @@ class TestInvitationAuthorization:
         _, other_headers = await _make_user(db_session, other.id, "eve@other.com", UserRole.ADMIN)
 
         assert (await client.get("/api/v1/users/invitations", headers=other_headers)).json() == []
-        res = await client.delete(f"/api/v1/users/invitations/{invite['id']}", headers=other_headers)
+        res = await client.delete(
+            f"/api/v1/users/invitations/{invite['id']}", headers=other_headers
+        )
         assert res.status_code == 404
 
 
 class TestMemberManagement:
-    async def test_admin_changes_role(self, client: AsyncClient, auth_headers, test_user, db_session):
+    async def test_admin_changes_role(
+        self, client: AsyncClient, auth_headers, test_user, db_session
+    ):
         member, _ = await _make_user(db_session, test_user["tenant"].id, "m@example.com")
-        res = await client.patch(f"/api/v1/users/{member.id}", json={"role": "editor"}, headers=auth_headers)
+        res = await client.patch(
+            f"/api/v1/users/{member.id}", json={"role": "editor"}, headers=auth_headers
+        )
         assert res.status_code == 200
         assert res.json()["role"] == "editor"
 
-    async def test_deactivate_revokes_sessions(self, client: AsyncClient, auth_headers, test_user, db_session):
+    async def test_deactivate_revokes_sessions(
+        self, client: AsyncClient, auth_headers, test_user, db_session
+    ):
         member, _ = await _make_user(db_session, test_user["tenant"].id, "m@example.com")
-        login = await client.post("/api/v1/auth/login", json={"email": "m@example.com", "password": PASSWORD})
+        login = await client.post(
+            "/api/v1/auth/login", json={"email": "m@example.com", "password": PASSWORD}
+        )
         member_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
         assert (await client.get("/api/v1/auth/me", headers=member_headers)).status_code == 200
 
-        res = await client.patch(f"/api/v1/users/{member.id}", json={"is_active": False}, headers=auth_headers)
+        res = await client.patch(
+            f"/api/v1/users/{member.id}", json={"is_active": False}, headers=auth_headers
+        )
         assert res.status_code == 200
         assert res.json()["is_active"] is False
 
         assert (await client.get("/api/v1/auth/me", headers=member_headers)).status_code == 401
-        refresh = await client.post("/api/v1/auth/refresh", json={"refresh_token": login.json()["refresh_token"]})
+        refresh = await client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": login.json()["refresh_token"]}
+        )
         assert refresh.status_code == 401
 
     async def test_admin_cannot_change_self(self, client: AsyncClient, auth_headers, test_user):
@@ -202,16 +232,26 @@ class TestMemberManagement:
         )
         assert res.status_code == 422
 
-    async def test_admin_cannot_update_other_tenant_member(self, client: AsyncClient, auth_headers, db_session):
+    async def test_admin_cannot_update_other_tenant_member(
+        self, client: AsyncClient, auth_headers, db_session
+    ):
         other = Tenant(id=uuid4(), name="Other Corp", slug="other-corp")
         db_session.add(other)
         await db_session.flush()
         stranger, _ = await _make_user(db_session, other.id, "s@other.com")
 
-        res = await client.patch(f"/api/v1/users/{stranger.id}", json={"role": "admin"}, headers=auth_headers)
+        res = await client.patch(
+            f"/api/v1/users/{stranger.id}", json={"role": "admin"}, headers=auth_headers
+        )
         assert res.status_code == 404
 
-    async def test_non_admin_cannot_update_members(self, client: AsyncClient, test_user, db_session):
-        _, headers = await _make_user(db_session, test_user["tenant"].id, "ed@example.com", UserRole.EDITOR)
-        res = await client.patch(f"/api/v1/users/{test_user['id']}", json={"role": "viewer"}, headers=headers)
+    async def test_non_admin_cannot_update_members(
+        self, client: AsyncClient, test_user, db_session
+    ):
+        _, headers = await _make_user(
+            db_session, test_user["tenant"].id, "ed@example.com", UserRole.EDITOR
+        )
+        res = await client.patch(
+            f"/api/v1/users/{test_user['id']}", json={"role": "viewer"}, headers=headers
+        )
         assert res.status_code == 403

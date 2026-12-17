@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 class ChatRequest(BaseModel):
     """Schema for chat messages."""
+
     question: str = Field(
         ...,
         min_length=1,
@@ -29,6 +30,7 @@ class ChatRequest(BaseModel):
 
 class SourceReference(BaseModel):
     """A source reference in a chat response."""
+
     index: int
     document_id: str
     document_title: str | None = None
@@ -43,6 +45,7 @@ class TokenUsage(BaseModel):
 
     Excludes helper calls (rewrite, multi-query, HyDE, compression).
     """
+
     input: int = 0
     output: int = 0
     total: int = 0
@@ -51,6 +54,7 @@ class TokenUsage(BaseModel):
 
 class ChatMetadata(BaseModel):
     """How a question was answered, for tracing a request."""
+
     tokens: TokenUsage = Field(default_factory=TokenUsage)
     model: str | None = None  # None when no LLM answer was needed
     query_type: str
@@ -67,6 +71,7 @@ class ChatMetadata(BaseModel):
 
 class ChatResponse(BaseModel):
     """Complete chat response."""
+
     answer: str
     conversation_id: str
     sources: list[SourceReference]
@@ -75,6 +80,7 @@ class ChatResponse(BaseModel):
 
 class ConversationListItem(BaseModel):
     """A conversation in the list view."""
+
     id: str
     title: str
     message_count: int

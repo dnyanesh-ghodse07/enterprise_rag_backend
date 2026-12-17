@@ -184,9 +184,7 @@ async def test_logout_revokes_refresh_token() -> None:
     )
 
     db = MagicMock()
-    db.execute = AsyncMock(
-        return_value=MagicMock(scalar_one_or_none=lambda: stored_token)
-    )
+    db.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=lambda: stored_token))
     db.commit = AsyncMock()
 
     await AuthService(db).logout(token)
@@ -217,9 +215,7 @@ async def test_change_password_updates_hash_and_revokes_tokens() -> None:
     )
 
     db = MagicMock()
-    db.execute = AsyncMock(
-        return_value=MagicMock(scalars=lambda: MagicMock(all=lambda: []))
-    )
+    db.execute = AsyncMock(return_value=MagicMock(scalars=lambda: MagicMock(all=lambda: [])))
     db.commit = AsyncMock()
     db.refresh = AsyncMock()
 

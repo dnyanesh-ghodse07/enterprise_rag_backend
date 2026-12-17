@@ -20,9 +20,23 @@ def main() -> int:
         return 0
 
     result = subprocess.run(
-        ["uv", "run", "--locked", "ruff", "check", "--select", "F",
-         "--output-format", "concise", "--quiet", str(path)],
-        cwd=root, capture_output=True, text=True, check=False,
+        [
+            "uv",
+            "run",
+            "--locked",
+            "ruff",
+            "check",
+            "--select",
+            "F",
+            "--output-format",
+            "concise",
+            "--quiet",
+            str(path),
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if result.returncode:
         print(f"ruff (enforced by CI):\n{result.stdout}{result.stderr}", file=sys.stderr)

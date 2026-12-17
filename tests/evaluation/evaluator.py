@@ -9,7 +9,7 @@ METRICS:
   Completeness:  Does the answer cover all key points?
   Faithfulness:  Is the answer grounded in the sources?
   Relevance:     Does the answer address the question?
-  
+
 Each metric is scored 1-5:
   1 = Very poor
   2 = Poor
@@ -33,15 +33,16 @@ logger = logging.getLogger(__name__)
 @dataclass
 class EvaluationResult:
     """Result from the LLM judge evaluation."""
-    correctness: float       # 1-5
-    completeness: float      # 1-5
-    faithfulness: float      # 1-5
-    relevance: float         # 1-5
-    overall_score: float     # Average of all metrics
-    explanation: str         # Judge's reasoning
+
+    correctness: float  # 1-5
+    completeness: float  # 1-5
+    faithfulness: float  # 1-5
+    relevance: float  # 1-5
+    overall_score: float  # Average of all metrics
+    explanation: str  # Judge's reasoning
     has_hallucination: bool  # Any unsupported claims?
-    key_facts_found: list[str]   # Which key facts were present
-    key_facts_missing: list[str] # Which key facts were missing
+    key_facts_found: list[str]  # Which key facts were present
+    key_facts_missing: list[str]  # Which key facts were missing
 
 
 JUDGE_SYSTEM_PROMPT = """You are an expert evaluator for AI-generated answers.
@@ -77,7 +78,7 @@ You MUST respond with valid JSON matching this schema:
 class LLMJudge:
     """
     LLM-as-Judge for evaluating answer quality.
-    
+
     USAGE:
         judge = LLMJudge()
         result = await judge.evaluate(
@@ -88,11 +89,11 @@ class LLMJudge:
             sources=["Q4 Report page 7: Revenue reached $50M..."],
         )
     """
-    
+
     def __init__(self, model: str = "gpt-4o-mini"):
         self.client = AsyncOpenAI(api_key=settings.openai_api_key)
         self.model = model
-    
+
     async def evaluate(
         self,
         question: str,
@@ -103,11 +104,11 @@ class LLMJudge:
     ) -> EvaluationResult:
         """
         Evaluate a generated answer against the expected answer.
-        
+
         Calls the LLM judge and parses the structured response.
         """
         source_text = "\n".join(sources) if sources else "No sources provided"
-        
+
         user_prompt = f"""Evaluate the following AI-generated answer:
 
                     QUESTION: {question}
@@ -123,7 +124,7 @@ class LLMJudge:
                     {generated_answer}
 
                     Evaluate and return JSON."""
-        
+
         try:
             response = await self.client.chat.completions.create(
                 model=self.model,
@@ -135,34 +136,41 @@ class LLMJudge:
                 temperature=0.1,
                 max_tokens=500,
             )
-            
+
             result = json.loads(response.choices[0].message.content)
-            
+
             return EvaluationResult(
                 correctness=float(result.get("correctness", 0)),
                 completeness=float(result.get("completeness", 0)),
                 faithfulness=float(result.get("faithfulness", 0)),
                 relevance=float(result.get("relevance", 0)),
                 overall_score=(
-                    result.get("correctness", 0) +
-                    result.get("completeness", 0) +
-                    result.get("faithfulness", 0) +
-                    result.get("relevance", 0)
-                ) / 4,
+                    result.get("correctness", 0)
+                    + result.get("completeness", 0)
+                    + result.get("faithfulness", 0)
+                    + result.get("relevance", 0)
+                )
+                / 4,
                 explanation=result.get("explanation", ""),
                 has_hallucination=result.get("has_hallucination", False),
                 key_facts_found=result.get("key_facts_found", []),
                 key_facts_missing=result.get("key_facts_missing", []),
             )
-        
+
         except Exception as e:
             logger.error(f"Judge evaluation failed: {e}")
             return EvaluationResult(
-                correctness=0, completeness=0, faithfulness=0, relevance=0,
-                overall_score=0, explanation=f"Evaluation failed: {str(e)}",
-                has_hallucination=False, key_facts_found=[], key_facts_missing=key_facts,
+                correctness=0,
+                completeness=0,
+                faithfulness=0,
+                relevance=0,
+                overall_score=0,
+                explanation=f"Evaluation failed: {str(e)}",
+                has_hallucination=False,
+                key_facts_found=[],
+                key_facts_missing=key_facts,
             )
-    
+
     async def evaluate_batch(
         self,
         test_cases: list[dict],
@@ -170,7 +178,7 @@ class LLMJudge:
     ) -> list[EvaluationResult]:
         """Evaluate a batch of answers against the golden test set."""
         import asyncio
-        
+
         tasks = [
             self.evaluate(
                 question=tc["question"],
@@ -180,5 +188,5 @@ class LLMJudge:
             )
             for tc, answer in zip(test_cases, generated_answers)
         ]
-        
+
         return await asyncio.gather(*tasks)

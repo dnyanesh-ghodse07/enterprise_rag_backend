@@ -42,6 +42,7 @@ from app.main import create_app
 
 # ─── Database Fixtures ────────────────────────────────────
 
+
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def engine():
     """Use a private PostgreSQL schema for this test session."""
@@ -55,6 +56,7 @@ async def engine():
         connect_args={"server_settings": {"search_path": schema}},
         poolclass=NullPool,
     )
+
     def migrate(connection):
         config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
         config.attributes["connection"] = connection
@@ -92,11 +94,12 @@ async def db_session(engine) -> AsyncGenerator[AsyncSession]:
 
 # ─── HTTP Client Fixtures ─────────────────────────────────
 
+
 @pytest_asyncio.fixture
 async def client(db_session) -> AsyncGenerator[AsyncClient]:
     """
     Async HTTP test client for API endpoint testing.
-    
+
     Overrides the database dependency to use our test session.
     """
     app = create_app()
@@ -104,20 +107,21 @@ async def client(db_session) -> AsyncGenerator[AsyncClient]:
     # Override the database dependency
     async def override_get_session():
         yield db_session
-    
+
     app.dependency_overrides[get_session] = override_get_session
-    
+
     transport = ASGITransport(app=app)
     async with AsyncClient(
         transport=transport,
         base_url="http://test",
     ) as ac:
         yield ac
-    
+
     app.dependency_overrides.pop(get_session, None)
 
 
 # ─── Auth Fixtures ────────────────────────────────────────
+
 
 @pytest_asyncio.fixture
 async def test_user(db_session) -> dict:
@@ -125,7 +129,7 @@ async def test_user(db_session) -> dict:
     from app.core.security import hash_password
     from app.models.tenant import Tenant
     from app.models.user import User, UserRole
-    
+
     # Create tenant
     tenant = Tenant(
         id=uuid4(),
@@ -133,7 +137,7 @@ async def test_user(db_session) -> dict:
         slug="test-corp",
     )
     db_session.add(tenant)
-    
+
     # Create user
     user = User(
         id=uuid4(),
@@ -145,7 +149,7 @@ async def test_user(db_session) -> dict:
     )
     db_session.add(user)
     await db_session.flush()
-    
+
     return {
         "id": str(user.id),
         "email": user.email,
@@ -160,29 +164,30 @@ async def test_user(db_session) -> dict:
 async def auth_headers(test_user) -> dict:
     """Get authentication headers for the test user."""
     from app.core.security import create_access_token
-    
+
     token = create_access_token(
         user_id=test_user["user"].id,
         tenant_id=test_user["tenant"].id,
         role=test_user["user"].role.value,
     )
-    
+
     return {"Authorization": f"Bearer {token}"}
 
 
 # ─── Mock Fixtures ────────────────────────────────────────
 
+
 @pytest.fixture
 def mock_openai():
     """
     Mock the OpenAI client.
-    
+
     Provides deterministic responses for testing without API calls.
     """
     with patch("app.core.llm.base.AsyncOpenAI") as mock_class:
         mock_client = AsyncMock()
         mock_class.return_value = mock_client
-        
+
         # Mock chat completion
         mock_completion = MagicMock()
         mock_completion.choices = [
@@ -199,20 +204,16 @@ def mock_openai():
             completion_tokens=50,
             total_tokens=150,
         )
-        mock_client.chat.completions.create = AsyncMock(
-            return_value=mock_completion
-        )
-        
+        mock_client.chat.completions.create = AsyncMock(return_value=mock_completion)
+
         # Mock embeddings
         mock_embedding = MagicMock()
         mock_embedding.data = [
             MagicMock(embedding=[0.1] * 1536)  # Fake 1536-dim vector
         ]
         mock_embedding.usage = MagicMock(total_tokens=50)
-        mock_client.embeddings.create = AsyncMock(
-            return_value=mock_embedding
-        )
-        
+        mock_client.embeddings.create = AsyncMock(return_value=mock_embedding)
+
         yield mock_client
 
 
@@ -222,7 +223,7 @@ def mock_qdrant():
     with patch("app.core.vector_store.QdrantClient") as mock_class:
         mock_client = MagicMock()
         mock_class.return_value = mock_client
-        
+
         # Mock search results
         mock_client.search.return_value = [
             MagicMock(
@@ -248,8 +249,8 @@ def mock_qdrant():
                 },
             ),
         ]
-        
+
         # Mock upsert
         mock_client.upsert.return_value = None
-        
+
         yield mock_client

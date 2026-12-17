@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 class AgentStepTrace(BaseModel):
     """Trace of a single reasoning or tool step."""
+
     step: int
     action: str  # "think", "tool_call", "answer", "error"
     tool: str | None = None
@@ -15,6 +16,7 @@ class AgentStepTrace(BaseModel):
 
 class AgentMetadata(BaseModel):
     """Execution stats for the agent run."""
+
     total_steps: int
     total_tokens: int
     total_cost: float
@@ -25,6 +27,7 @@ class AgentMetadata(BaseModel):
 
 class AgentResponse(BaseModel):
     """Full non-streaming agent response."""
+
     answer: str
     conversation_id: str
     trace: list[AgentStepTrace]

@@ -35,9 +35,7 @@ def isolated_settings(monkeypatch, tmp_path):
 
 
 def test_local_dotenv_precedence_and_legacy_qdrant_alias(monkeypatch, tmp_path):
-    (tmp_path / ".env").write_text(
-        "LOG_LEVEL=INFO\nCLUSTER=https://vectors.example.com:6333\n"
-    )
+    (tmp_path / ".env").write_text("LOG_LEVEL=INFO\nCLUSTER=https://vectors.example.com:6333\n")
     (tmp_path / ".env.local").write_text("LOG_LEVEL=WARNING\n")
     monkeypatch.setenv("DEBUG", "release")
     monkeypatch.setenv("QDRANT_URL", "https://override.example.com/")
@@ -84,7 +82,9 @@ def test_unknown_environment_fails_fast(monkeypatch):
 
 
 def test_asyncpg_url_preserves_encoded_password_and_ssl_mode(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "postgresql://user:p%25ss@db.example.com/app?sslmode=verify-full")
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://user:p%25ss@db.example.com/app?sslmode=verify-full"
+    )
     url = config.get_settings("testing").sqlalchemy_database_url
     assert url.drivername == "postgresql+asyncpg"
     assert url.password == "p%ss"

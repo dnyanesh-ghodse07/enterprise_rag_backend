@@ -7,10 +7,10 @@ Override only the fields you care about in each test.
 USAGE:
   # Create a document with defaults
   doc = DocumentFactory.create()
-  
+
   # Create with custom title
   doc = DocumentFactory.create(title="Q4 Report")
-  
+
   # Create a batch
   docs = DocumentFactory.create_batch(10)
 """
@@ -21,9 +21,9 @@ from datetime import datetime, timezone
 
 class TenantFactory:
     """Generate test tenant data."""
-    
+
     _counter = 0
-    
+
     @classmethod
     def create(cls, **overrides) -> dict:
         cls._counter += 1
@@ -38,9 +38,9 @@ class TenantFactory:
 
 class UserFactory:
     """Generate test user data."""
-    
+
     _counter = 0
-    
+
     @classmethod
     def create(cls, **overrides) -> dict:
         cls._counter += 1
@@ -57,9 +57,9 @@ class UserFactory:
 
 class DocumentFactory:
     """Generate test document data."""
-    
+
     _counter = 0
-    
+
     @classmethod
     def create(cls, **overrides) -> dict:
         cls._counter += 1
@@ -80,16 +80,16 @@ class DocumentFactory:
 
 class ChunkFactory:
     """Generate test chunk data."""
-    
+
     _counter = 0
-    
+
     @classmethod
     def create(cls, **overrides) -> dict:
         cls._counter += 1
         defaults = {
             "chunk_id": str(uuid4()),
             "content": f"This is test chunk content number {cls._counter}. "
-                       f"It contains enough text to be meaningful for testing.",
+            f"It contains enough text to be meaningful for testing.",
             "chunk_index": cls._counter,
             "page_number": (cls._counter // 3) + 1,
             "section_heading": f"Section {cls._counter}",
@@ -99,7 +99,7 @@ class ChunkFactory:
         }
         defaults.update(overrides)
         return defaults
-    
+
     @classmethod
     def create_batch(cls, count: int, **overrides) -> list[dict]:
         return [cls.create(**overrides) for _ in range(count)]
@@ -107,7 +107,7 @@ class ChunkFactory:
 
 class GoldenTestCaseFactory:
     """Generate test cases for the golden test set."""
-    
+
     @classmethod
     def create(cls, **overrides) -> dict:
         defaults = {

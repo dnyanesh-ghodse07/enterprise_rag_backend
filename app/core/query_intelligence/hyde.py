@@ -40,15 +40,15 @@ logger = logging.getLogger(__name__)
 
 class HyDEGenerator:
     """Generates hypothetical document embeddings for better retrieval."""
-    
+
     def __init__(self):
         self.llm = OpenAIClient(model="gpt-4o-mini")
         self.embedder = EmbeddingService()
-    
+
     async def generate_hypothetical_answer(self, query: str) -> str:
         """
         Generate a hypothetical answer to the query.
-        
+
         The answer doesn't need to be factually correct.
         It just needs to USE THE SAME LANGUAGE as real documents.
         """
@@ -60,29 +60,29 @@ Do NOT say "I don't know" — write what a real document WOULD say.
 Question: {query}
 
 Passage:"""
-        
+
         try:
             response = await self.llm.generate(
                 messages=[LLMMessage(role="user", content=prompt)],
                 temperature=0.3,  # Slightly creative for diverse language
                 max_tokens=150,
             )
-            
+
             hypothetical = response.content.strip()
             logger.info(f"HyDE generated: '{hypothetical[:100]}...'")
             return hypothetical
-        
+
         except Exception as e:
             logger.warning(f"HyDE generation failed: {e}")
             return query  # Fallback to original query
-    
+
     async def get_hyde_embedding(self, query: str) -> tuple[list[float], str]:
         """
         Generate a HyDE embedding:
         1. Generate hypothetical answer
         2. Embed the hypothetical answer
         3. Return the embedding (used instead of query embedding) and the answer
-        
+
         The answer equals the query when generation failed.
         """
         hypothetical = await self.generate_hypothetical_answer(query)

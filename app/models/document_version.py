@@ -102,7 +102,4 @@ class DocumentVersion(BaseModel):
     )
 
     def __repr__(self) -> str:
-        return (
-            f"<DocumentVersion(id={self.id}, doc={self.document_id}, "
-            f"v{self.version_number})>"
-        )
+        return f"<DocumentVersion(id={self.id}, doc={self.document_id}, v{self.version_number})>"

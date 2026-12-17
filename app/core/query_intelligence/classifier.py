@@ -30,21 +30,23 @@ logger = logging.getLogger(__name__)
 
 class QueryType(str, Enum):
     """Classification of user queries."""
-    FACTUAL = "factual"             # "What was X?" "How much?"
-    ANALYTICAL = "analytical"       # "Why?" "How does X work?"
-    COMPARISON = "comparison"       # "Compare X and Y"
-    SUMMARIZATION = "summarization" # "Summarize" "Overview"
+
+    FACTUAL = "factual"  # "What was X?" "How much?"
+    ANALYTICAL = "analytical"  # "Why?" "How does X work?"
+    COMPARISON = "comparison"  # "Compare X and Y"
+    SUMMARIZATION = "summarization"  # "Summarize" "Overview"
     CONVERSATIONAL = "conversational"  # "Hello" "Thanks"
-    META = "meta"                   # "What documents?" "How many files?"
+    META = "meta"  # "What documents?" "How many files?"
 
 
 @dataclass
 class QueryClassification:
     """Result of query classification."""
+
     query_type: QueryType
-    confidence: float       # 0.0 - 1.0
-    reasoning: str          # Why this classification
-    suggested_chunks: int   # Recommended number of chunks
+    confidence: float  # 0.0 - 1.0
+    reasoning: str  # Why this classification
+    suggested_chunks: int  # Recommended number of chunks
     suggested_temperature: float  # Recommended LLM temperature
 
 
@@ -61,9 +63,7 @@ _SMALL_TALK = (
     r"|ok|okay|sure|great|nice|cool|got it)"
 )
 _SMALL_TALK_ENDING = r"(?:there|rio|ai|so much|very much|a lot|again|later|soon|today)"
-CONVERSATIONAL_MESSAGE = re.compile(
-    rf"{_SMALL_TALK}(?: (?:{_SMALL_TALK}|{_SMALL_TALK_ENDING}))*"
-)
+CONVERSATIONAL_MESSAGE = re.compile(rf"{_SMALL_TALK}(?: (?:{_SMALL_TALK}|{_SMALL_TALK_ENDING}))*")
 
 
 # Meta messages are answered with the document list instead of a search, so the
@@ -101,6 +101,7 @@ def _normalize(query_lower: str) -> str:
     without_apostrophes = re.sub(r"['’]", "", query_lower)
     return re.sub(r"\W+", " ", without_apostrophes).strip()
 
+
 COMPARISON_PATTERNS = [
     r"(compare|contrast|versus|vs\.?|difference|differ)",
     r"(better|worse|higher|lower)\s*(than|compared)",
@@ -128,7 +129,7 @@ ANALYTICAL_PATTERNS = [
 def classify_query(query: str) -> QueryClassification:
     """
     Classify a query using rule-based pattern matching.
-    
+
     Checks patterns in priority order:
     1. Conversational (skip search entirely)
     2. Meta (database query)
@@ -136,12 +137,12 @@ def classify_query(query: str) -> QueryClassification:
     4. Summarization (broad retrieval)
     5. Analytical (reasoning)
     6. Factual (default — simple extraction)
-    
+
     Returns classification with confidence and recommendations.
     """
     query_lower = query.lower().strip()
     words = _normalize(query_lower)
-    
+
     # Check each type in priority order
     if CONVERSATIONAL_MESSAGE.fullmatch(words):
         return QueryClassification(
@@ -151,7 +152,7 @@ def classify_query(query: str) -> QueryClassification:
             suggested_chunks=0,
             suggested_temperature=0.7,
         )
-    
+
     if META_MESSAGE.fullmatch(words):
         return QueryClassification(
             query_type=QueryType.META,
@@ -160,7 +161,7 @@ def classify_query(query: str) -> QueryClassification:
             suggested_chunks=0,
             suggested_temperature=0.3,
         )
-    
+
     for pattern in COMPARISON_PATTERNS:
         if re.search(pattern, query_lower):
             return QueryClassification(
@@ -170,7 +171,7 @@ def classify_query(query: str) -> QueryClassification:
                 suggested_chunks=8,
                 suggested_temperature=0.1,
             )
-    
+
     for pattern in SUMMARIZATION_PATTERNS:
         if re.search(pattern, query_lower):
             return QueryClassification(
@@ -180,7 +181,7 @@ def classify_query(query: str) -> QueryClassification:
                 suggested_chunks=10,
                 suggested_temperature=0.3,
             )
-    
+
     for pattern in ANALYTICAL_PATTERNS:
         if re.search(pattern, query_lower):
             return QueryClassification(
@@ -190,7 +191,7 @@ def classify_query(query: str) -> QueryClassification:
                 suggested_chunks=8,
                 suggested_temperature=0.2,
             )
-    
+
     # Default: factual
     return QueryClassification(
         query_type=QueryType.FACTUAL,
@@ -204,12 +205,12 @@ def classify_query(query: str) -> QueryClassification:
 async def classify_query_llm(query: str) -> QueryClassification:
     """
     Classify a query using the LLM (for ambiguous cases).
-    
+
     More accurate than rule-based but costs ~$0.001 per call.
     Used when rule-based confidence is below threshold.
     """
     llm = OpenAIClient(model="gpt-4o-mini")
-    
+
     prompt = f"""Classify this user query into exactly one category.
 
 Categories:
@@ -224,18 +225,19 @@ Query: "{query}"
 
 Respond with ONLY a JSON object:
 {{"type": "category_name", "confidence": 0.0-1.0, "reasoning": "brief explanation"}}"""
-    
+
     try:
         response = await llm.generate(
             messages=[LLMMessage(role="user", content=prompt)],
             temperature=0.0,
             max_tokens=100,
         )
-        
+
         import json
+
         result = json.loads(response.content)
         query_type = QueryType(result["type"])
-        
+
         # Map to chunk recommendations
         chunk_map = {
             QueryType.FACTUAL: (3, 0.0),
@@ -246,7 +248,7 @@ Respond with ONLY a JSON object:
             QueryType.META: (0, 0.3),
         }
         chunks, temp = chunk_map.get(query_type, (5, 0.1))
-        
+
         return QueryClassification(
             query_type=query_type,
             confidence=result.get("confidence", 0.8),

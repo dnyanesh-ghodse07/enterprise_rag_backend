@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 @dataclass
 class SearchResult:
     """A single search result from vector search."""
+
     chunk_id: str
     document_id: str
     tenant_id: str
@@ -23,6 +24,7 @@ class SearchResult:
 @dataclass
 class SearchResults:
     """Collection of search results with query metadata."""
+
     results: list[SearchResult]
     query: str
     total_found: int

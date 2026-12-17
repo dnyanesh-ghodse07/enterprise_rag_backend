@@ -82,9 +82,7 @@ async def _ask(client, headers, stream):
         return body["answer"], body["conversation_id"]
 
     events = [
-        json.loads(line.removeprefix("data: "))
-        for line in response.text.splitlines()
-        if line
+        json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line
     ]
     assert [event["type"] for event in events] == ["plan", "token", "done"]
     assert events[0]["query_type"] == "meta"
@@ -117,9 +115,7 @@ async def test_lists_only_active_documents_of_the_tenant(
     assert set(lines[2:]) == {"- Travel Policy", "- Q4 Report (processing)"}
 
     messages = await db_session.execute(
-        select(Message.role, Message.content).where(
-            Message.conversation_id == conversation_id
-        )
+        select(Message.role, Message.content).where(Message.conversation_id == conversation_id)
     )
     assert {tuple(row) for row in messages} == {("user", QUESTION), ("assistant", answer)}
 

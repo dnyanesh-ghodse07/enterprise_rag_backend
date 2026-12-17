@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 class AgentService:
     """
     High-level agent orchestrator.
-    
+
     USAGE:
         service = AgentService(db)
         result = await service.run(
@@ -35,11 +35,11 @@ class AgentService:
             user_id=..., tenant_id=...,
         )
     """
-    
+
     def __init__(self, db: AsyncSession):
         self.db = db
         self.conversation_svc = ConversationService(db)
-    
+
     async def run(
         self,
         question: str,
@@ -52,22 +52,20 @@ class AgentService:
         registry = create_tool_registry(self.db, tenant_id)
         guardrails = AgentGuardrails()
         executor = AgentExecutor(registry, guardrails)
-        
+
         # Load conversation history
         conversation = await self.conversation_svc.get_or_create(
             conversation_id=conversation_id,
             user_id=user_id,
             tenant_id=tenant_id,
         )
-        
+
         history = self.conversation_svc.get_history_as_messages(conversation)
-        chat_history = [
-            {"role": m.role, "content": m.content} for m in history
-        ]
-        
+        chat_history = [{"role": m.role, "content": m.content} for m in history]
+
         # Run agent
         result = await executor.run(question, chat_history)
-        
+
         # Save to conversation
         await self.conversation_svc.add_message(
             conversation=conversation,
@@ -78,13 +76,11 @@ class AgentService:
             conversation=conversation,
             role="assistant",
             content=result.answer,
-            sources_used=sum(
-                1 for s in result.steps if s.action == "tool_call"
-            ),
+            sources_used=sum(1 for s in result.steps if s.action == "tool_call"),
             model_used="gpt-4o (agent)",
         )
         await self.db.commit()
-        
+
         # Format response
         trace = [
             AgentStepTrace(
@@ -97,16 +93,14 @@ class AgentService:
             )
             for s in result.steps
         ]
-        
+
         metadata = AgentMetadata(
             total_steps=result.total_steps,
             total_tokens=result.total_tokens,
             total_cost=round(result.total_cost, 6),
             total_duration_ms=round(result.total_duration_ms, 2),
             was_truncated=result.was_truncated,
-            tools_used=[
-                s.tool_name for s in result.steps if s.tool_name
-            ],
+            tools_used=[s.tool_name for s in result.steps if s.tool_name],
         )
 
         return AgentResponse(
@@ -115,7 +109,7 @@ class AgentService:
             trace=trace,
             metadata=metadata,
         )
-    
+
     async def run_stream(
         self,
         question: str,
@@ -127,41 +121,43 @@ class AgentService:
         registry = create_tool_registry(self.db, tenant_id)
         guardrails = AgentGuardrails()
         executor = AgentExecutor(registry, guardrails)
-        
+
         conversation = await self.conversation_svc.get_or_create(
             conversation_id=conversation_id,
             user_id=user_id,
             tenant_id=tenant_id,
         )
-        
+
         history = self.conversation_svc.get_history_as_messages(conversation)
-        chat_history = [
-            {"role": m.role, "content": m.content} for m in history
-        ]
-        
+        chat_history = [{"role": m.role, "content": m.content} for m in history]
+
         full_answer = []
         done_event = None
-        
+
         async for event in executor.run_stream(question, chat_history):
             if event.startswith('data: {"type": "done"'):
                 done_event = event
                 continue
             yield event
-            
+
             # Capture answer tokens for saving
             if event.startswith('data: {"type": "token"'):
                 data = json.loads(event.removeprefix("data: "))
                 full_answer.append(data["content"])
-        
+
         # Save to conversation
         answer_text = "".join(full_answer)
         if answer_text:
             await self.conversation_svc.add_message(
-                conversation=conversation, role="user", content=question,
+                conversation=conversation,
+                role="user",
+                content=question,
             )
             await self.conversation_svc.add_message(
-                conversation=conversation, role="assistant",
-                content=answer_text, model_used="gpt-4o (agent)",
+                conversation=conversation,
+                role="assistant",
+                content=answer_text,
+                model_used="gpt-4o (agent)",
             )
             await self.db.commit()
         if done_event is not None:

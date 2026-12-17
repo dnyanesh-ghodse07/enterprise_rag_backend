@@ -33,9 +33,9 @@ class UploadLimitMiddleware:
                 if length < 0:
                     raise ValueError
             except ValueError:
-                await error_response(
-                    400, message="Send a valid Content-Length header."
-                )(scope, receive, send)
+                await error_response(400, message="Send a valid Content-Length header.")(
+                    scope, receive, send
+                )
                 return
             if length > self.body_limit:
                 await error_response(413)(scope, receive, send)

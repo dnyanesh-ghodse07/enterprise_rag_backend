@@ -82,9 +82,7 @@ def calculate_expression(expression: str) -> int | float:
                 result = ARITHMETIC[type(op)](number(left), number(right))
             case ast.Call(func=ast.Name(id="pow"), args=[base, exponent], keywords=[]):
                 result = _bounded_power(number(base), number(exponent))
-            case ast.Call(func=ast.Name(id=name), args=args, keywords=[]) if (
-                name in MATH_FUNCTIONS
-            ):
+            case ast.Call(func=ast.Name(id=name), args=args, keywords=[]) if name in MATH_FUNCTIONS:
                 arguments = [
                     (
                         tuple(number(item) for item in arg.elts)
@@ -187,8 +185,7 @@ def create_tool_registry(db: AsyncSession, tenant_id: UUID) -> ToolRegistry:
                     name="expression",
                     type="string",
                     description=(
-                        "Mathematical expression to evaluate. "
-                        "Example: '(50 - 48.5) / 48.5 * 100'"
+                        "Mathematical expression to evaluate. Example: '(50 - 48.5) / 48.5 * 100'"
                     ),
                 ),
             ],
@@ -257,9 +254,7 @@ def create_tool_registry(db: AsyncSession, tenant_id: UUID) -> ToolRegistry:
     # ─── Tool 4: List Documents ───────────────────────────
     async def list_documents() -> str:
         """List all documents available in the knowledge base."""
-        documents = await DocumentService(db).list_documents(
-            tenant_id=tenant_id, page_size=50
-        )
+        documents = await DocumentService(db).list_documents(tenant_id=tenant_id, page_size=50)
         if not documents.items:
             return "No documents have been uploaded yet."
 
@@ -317,11 +312,11 @@ def create_tool_registry(db: AsyncSession, tenant_id: UUID) -> ToolRegistry:
         section_b = "No results found."
         if results_b.results:
             section_b = "\n".join(
-                f"  [{i+len(results_a.results)}] {r.content[:300]}"
+                f"  [{i + len(results_a.results)}] {r.content[:300]}"
                 for i, r in enumerate(results_b.results, 1)
             )
 
-        return f"=== {topic_a} ===\n{section_a}\n\n" f"=== {topic_b} ===\n{section_b}"
+        return f"=== {topic_a} ===\n{section_a}\n\n=== {topic_b} ===\n{section_b}"
 
     registry.register(
         Tool(

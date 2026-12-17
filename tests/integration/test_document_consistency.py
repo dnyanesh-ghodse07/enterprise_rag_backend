@@ -20,23 +20,29 @@ def document_storage(request, tmp_path):
         yield LocalStorage(str(tmp_path))
         return
 
-    storage = S3Storage(Settings(
-        storage_backend="s3",
-        s3_bucket_name="documents",
-        s3_endpoint_url="https://br-example.storage.c-2.us-east-2.aws.neon.tech",
-        s3_region="us-east-2",
-        s3_access_key="test-access-key",
-        s3_secret_key="test-secret-key",
-    ))
+    storage = S3Storage(
+        Settings(
+            storage_backend="s3",
+            s3_bucket_name="documents",
+            s3_endpoint_url="https://br-example.storage.c-2.us-east-2.aws.neon.tech",
+            s3_region="us-east-2",
+            s3_access_key="test-access-key",
+            s3_secret_key="test-secret-key",
+        )
+    )
     data = BytesIO(b"hello")
     with Stubber(storage.client) as stub:
         for key in ("owned.txt", "other.txt"):
-            stub.add_response("put_object", {}, {
-                "Bucket": "documents",
-                "Key": key,
-                "Body": b"hello",
-                "ContentType": "application/octet-stream",
-            })
+            stub.add_response(
+                "put_object",
+                {},
+                {
+                    "Bucket": "documents",
+                    "Key": key,
+                    "Body": b"hello",
+                    "ContentType": "application/octet-stream",
+                },
+            )
         stub.add_response(
             "head_object",
             {"ContentLength": 5},

@@ -25,13 +25,13 @@ _EXTRACTORS: list[BaseExtractor] = [
 def get_extractor(mime_type: str) -> BaseExtractor | None:
     """
     Get the appropriate extractor for a MIME type.
-    
+
     Returns None if no extractor can handle the type.
     """
     for extractor in _EXTRACTORS:
         if extractor.can_handle(mime_type):
             return extractor
-    
+
     logger.warning(f"No extractor found for MIME type: {mime_type}")
     return None
 
@@ -82,6 +82,7 @@ async def extract_text(
     resolved_mime = mime_type
     if not resolved_mime and name:
         import mimetypes
+
         resolved_mime, _ = mimetypes.guess_type(name)
 
     if not resolved_mime:
@@ -102,4 +103,3 @@ async def extract_text(
 
     page_count = len(result.pages) or result.metadata.get("total_pages", 1) or 1
     return result.text, page_count
-

@@ -25,6 +25,7 @@ TOKEN BUDGETING:
 """
 
 import logging
+from dataclasses import dataclass
 
 import tiktoken
 
@@ -60,17 +61,26 @@ Say: "I don't have enough information in the provided documents to answer this q
 Do NOT guess or extrapolate beyond what the context states."""
 
 
+@dataclass
+class BuiltPrompt:
+    """A prompt and the search results it contains."""
+
+    messages: list[LLMMessage]
+    results: list[SearchResult]  # Results that fit in the prompt, in citation order
+
+
 class PromptBuilder:
     """
     Builds prompts for the RAG chain.
 
     USAGE:
         builder = PromptBuilder()
-        messages = builder.build(
+        prompt = builder.build(
             question="What was Q4 revenue?",
             search_results=[...],
             chat_history=[...],
         )
+        # prompt.messages goes to the LLM; prompt.results are the sources shown
     """
 
     def __init__(self):
@@ -89,9 +99,12 @@ class PromptBuilder:
         question: str,
         search_results: list[SearchResult],
         chat_history: list[LLMMessage] | None = None,
-    ) -> list[LLMMessage]:
+    ) -> BuiltPrompt:
         """
         Build the complete prompt for the RAG chain.
+
+        Results that do not fit the context budget are left out, and the
+        returned prompt lists only the results it contains.
 
         TOKEN BUDGET ALLOCATION:
         1. System prompt: ~500 tokens (fixed)
@@ -106,7 +119,7 @@ class PromptBuilder:
         messages.append(LLMMessage(role="system", content=SYSTEM_PROMPT))
 
         # ─── 2. Format Context ────────────────────────────────
-        context_text = self._format_context(search_results)
+        context_text, used_results = self._format_context(search_results)
 
         # ─── 3. Trim Chat History ─────────────────────────────
         if chat_history:
@@ -114,7 +127,7 @@ class PromptBuilder:
             messages.extend(trimmed_history)
 
         # ─── 4. Build User Message ────────────────────────────
-        if context_text:
+        if used_results:
             user_message = (
                 f"## CONTEXT\n"
                 f"Use the following sources to answer the question.\n\n"
@@ -124,10 +137,7 @@ class PromptBuilder:
             )
         else:
             user_message = (
-                f"## CONTEXT\n"
-                f"No relevant documents were found.\n\n"
-                f"## QUESTION\n"
-                f"{question}"
+                f"## CONTEXT\nNo relevant documents were found.\n\n## QUESTION\n{question}"
             )
 
         messages.append(LLMMessage(role="user", content=user_message))
@@ -136,15 +146,18 @@ class PromptBuilder:
         total_tokens = sum(self.count_tokens(m.content) for m in messages)
         logger.info(
             f"Prompt built: {total_tokens} tokens "
-            f"({len(search_results)} sources, "
+            f"({len(used_results)}/{len(search_results)} sources, "
             f"{len(chat_history or [])} history messages)"
         )
 
-        return messages
+        return BuiltPrompt(messages=messages, results=used_results)
 
-    def _format_context(self, results: list[SearchResult]) -> str:
+    def _format_context(self, results: list[SearchResult]) -> tuple[str, list[SearchResult]]:
         """
         Format search results as numbered context for the prompt.
+
+        Returns the context text and the results it includes. Those are
+        always the first results, so citation [i] matches results[i - 1].
 
         FORMAT:
           [1] Source: Q4 Financial Report | Page: 7 | Section: Revenue Analysis
@@ -158,7 +171,7 @@ class PromptBuilder:
           This ensures we never overflow the context window.
         """
         if not results:
-            return ""
+            return "", []
 
         context_parts = []
         total_tokens = 0
@@ -177,7 +190,7 @@ class PromptBuilder:
             source_header = " | ".join(source_parts) if source_parts else f"Source {i}"
 
             # Format the context entry
-            entry = f"[{i}] {source_header}\n" f"{result.content}\n"
+            entry = f"[{i}] {source_header}\n{result.content}\n"
 
             # Check token budget
             entry_tokens = self.count_tokens(entry)
@@ -191,12 +204,9 @@ class PromptBuilder:
             context_parts.append(entry)
             total_tokens += entry_tokens
 
-        return "\n".join(context_parts)
+        return "\n".join(context_parts), results[: len(context_parts)]
 
-    def _trim_history(
-        self,
-        history: list[LLMMessage],
-    ) -> list[LLMMessage]:
+    def _trim_history(self, history: list[LLMMessage], a) -> list[LLMMessage]:
         """
         Trim conversation history to fit within token budget.
 
@@ -234,7 +244,7 @@ class PromptBuilder:
         Different from Q&A — focuses on comprehensive coverage
         rather than specific answer extraction.
         """
-        context_text = self._format_context(search_results)
+        context_text, _ = self._format_context(search_results)
 
         system = (
             "You are a document summarization assistant. "
@@ -243,7 +253,7 @@ class PromptBuilder:
             "Cite sources using [1], [2], etc."
         )
 
-        user_msg = f"## CONTEXT\n{context_text}\n\n" f"## TASK\n{question}"
+        user_msg = f"## CONTEXT\n{context_text}\n\n## TASK\n{question}"
 
         return [
             LLMMessage(role="system", content=system),

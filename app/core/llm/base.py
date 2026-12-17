@@ -13,7 +13,7 @@ It never knows which model is behind the scenes.
 
 This is the STRATEGY PATTERN (same pattern as file storage in Day 3):
   Interface → OpenAIClient, AnthropicClient, LocalClient
-  
+
   The RAG chain calls the interface.
   Configuration determines which implementation is used.
 """
@@ -27,42 +27,47 @@ from typing import AsyncIterator
 class LLMMessage:
     """
     A single message in a conversation.
-    
+
     Roles:
     - "system": Instructions for the LLM (how to behave)
     - "user": The human's message
     - "assistant": The LLM's previous response
     """
-    role: str   # "system", "user", or "assistant"
+
+    role: str  # "system", "user", or "assistant"
     content: str
+
 
 @dataclass
 class DeleteConversationResponse:
     """
     Response from deleting a conversation.
-    
+
     Contains:
     - success: True if successful, False otherwise
     - message: Human-readable message
     """
+
     success: bool
     message: str
+
 
 @dataclass
 class LLMResponse:
     """
     Response from the LLM.
-    
+
     Contains the generated text and usage statistics
     for cost tracking and debugging.
     """
+
     content: str
     model: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
     total_tokens: int = 0
     finish_reason: str = ""  # "stop", "length", "content_filter"
-    
+
     @property
     def cost_estimate(self) -> float:
         """Estimate cost in USD (GPT-4o pricing)."""
@@ -74,12 +79,12 @@ class LLMResponse:
 class BaseLLMClient(ABC):
     """
     Abstract interface for LLM clients.
-    
+
     All implementations must support:
     - generate(): Complete response (wait for full output)
     - stream(): Token-by-token streaming
     """
-    
+
     @abstractmethod
     async def generate(
         self,
@@ -89,14 +94,14 @@ class BaseLLMClient(ABC):
     ) -> LLMResponse:
         """
         Generate a complete response.
-        
+
         Used when:
         - You need the full response before processing
         - Background tasks (no user waiting)
         - Testing and evaluation
         """
         ...
-    
+
     @abstractmethod
     async def stream(
         self,
@@ -106,11 +111,11 @@ class BaseLLMClient(ABC):
     ) -> AsyncIterator[str]:
         """
         Stream response tokens one at a time.
-        
+
         Used when:
         - User is waiting for an answer (real-time UX)
         - The API endpoint returns SSE
-        
+
         Yields individual tokens (or small chunks) as strings.
         """
         ...

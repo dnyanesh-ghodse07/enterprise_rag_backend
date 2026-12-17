@@ -36,11 +36,13 @@ class InvitationResponse(BaseModel):
 
 class InvitationCreatedResponse(InvitationResponse):
     """Returned only once, on creation: includes the raw token for the invite link."""
+
     token: str = Field(..., description="Raw invitation token. Not retrievable again.")
 
 
 class InvitationPreview(BaseModel):
     """Public info shown on the accept page before the invitee signs up."""
+
     email: str
     role: str
     tenant_name: str
