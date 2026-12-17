@@ -70,6 +70,7 @@ def _format_sources(results: list[SearchResult]) -> list[dict]:
             "page_number": r.page_number,
             "section_heading": r.section_heading,
             "relevance_score": round(r.score, 3),
+            "content": r.content,
         }
         for i, r in enumerate(results, 1)
     ]
@@ -194,6 +195,7 @@ class RAGService:
             }
 
         # ─── Step 7: Save to history ──────────────────────────
+        sources = _format_sources(prompt.results)
         await self.conversation_svc.add_message(
             conversation=conversation,
             role="user",
@@ -205,6 +207,7 @@ class RAGService:
             content=llm_response.content,
             sources_used=len(prompt.results),
             model_used=llm_response.model,
+            sources=sources,
         )
         await self.db.commit()
 
@@ -213,7 +216,7 @@ class RAGService:
             "answer": llm_response.content,
             "conversation_id": str(conversation.id),
             # Only the chunks that fit in the prompt
-            "sources": _format_sources(prompt.results),
+            "sources": sources,
             "metadata": self._metadata(
                 plan, conversation.id, start_time, prompt.results, llm_response
             ),
@@ -469,6 +472,7 @@ class RAGService:
             content=complete_answer,
             sources_used=len(prompt.results),
             model_used=settings.llm_model,
+            sources=sources,
         )
         await self.db.commit()
 

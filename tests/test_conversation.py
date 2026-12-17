@@ -69,10 +69,12 @@ async def test_add_message_and_auto_title():
         content="Rio is an enterprise RAG platform.",
         sources_used=3,
         model_used="gpt-4o",
+        sources=[{"index": 1, "document_id": "doc-1", "relevance_score": 0.9}],
     )
 
     assert asst_msg.conversation_id == conv.id
     assert asst_msg.role == "assistant"
     assert asst_msg.sources_used == 3
     assert asst_msg.model_used == "gpt-4o"
+    assert asst_msg.sources == [{"index": 1, "document_id": "doc-1", "relevance_score": 0.9}]
     assert conv.message_count == 2

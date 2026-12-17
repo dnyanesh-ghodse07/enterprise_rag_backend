@@ -17,6 +17,7 @@ WHY STORE IN DATABASE:
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, Integer, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
@@ -100,6 +101,11 @@ class Message(BaseModel):
         Integer,
         default=0,
         comment="Number of source chunks used",
+    )
+    sources: Mapped[list[dict] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        comment="Citations shown with the answer; index matches [n] in content",
     )
     model_used: Mapped[str | None] = mapped_column(
         String(100),
