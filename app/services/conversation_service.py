@@ -85,6 +85,7 @@ class ConversationService:
         content: str,
         sources_used: int = 0,
         model_used: str | None = None,
+        sources: list[dict] | None = None,
     ) -> Message:
         """Add a message to a conversation."""
         token_count = len(self.encoding.encode(content))
@@ -96,6 +97,7 @@ class ConversationService:
             token_count=token_count,
             sources_used=sources_used,
             model_used=model_used,
+            sources=sources,
         )
         self.db.add(message)
 
@@ -189,6 +191,7 @@ class ConversationService:
                 "content": msg.content,
                 "token_count": msg.token_count,
                 "sources_used": msg.sources_used,
+                "sources": msg.sources or [],
                 "model_used": msg.model_used,
                 "created_at": msg.created_at.isoformat() if msg.created_at else None,
             }

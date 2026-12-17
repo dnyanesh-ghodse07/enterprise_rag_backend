@@ -37,6 +37,7 @@ class SourceReference(BaseModel):
     page_number: int | None = None
     section_heading: str | None = None
     relevance_score: float
+    content: str | None = None  # Text of the cited chunk
 
 
 class TokenUsage(BaseModel):
