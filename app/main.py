@@ -1,7 +1,7 @@
 """FastAPI application and resource lifecycle."""
 
 import logging
-from asyncio import CancelledError, create_task
+from asyncio import CancelledError, create_task, to_thread
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
@@ -18,6 +18,7 @@ from app.core.database import async_session_factory, engine
 from app.core.logging_config import setup_logging
 from app.core.pipeline.job_queue import JobQueue
 from app.core.rate_limit_store import PostgresRateLimitStore
+from app.core.tracing import setup_tracing, shutdown_tracing
 from app.core.vector_store import QdrantService
 from app.middleware.rate_limit import RateLimiter, RateLimitMiddleware
 from app.middleware.upload_limit import UploadLimitMiddleware
@@ -36,6 +37,8 @@ async def lifespan(app: FastAPI):
         settings.environment,
         settings.storage_backend,
     )
+    # Before job workers start, so every OpenAI call is instrumented
+    setup_tracing(settings)
 
     job_queue = JobQueue()
     cleanup = None
@@ -59,6 +62,7 @@ async def lifespan(app: FastAPI):
                 await cleanup
         await job_queue.stop()
         await engine.dispose()
+        await to_thread(shutdown_tracing)
 
 
 def create_app() -> FastAPI:

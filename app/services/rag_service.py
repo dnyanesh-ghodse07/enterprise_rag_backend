@@ -29,6 +29,7 @@ from app.core.query_intelligence import (
     QueryRouter,
     QueryType,
 )
+from app.core.tracing import SpanKind, record_documents, set_input, set_output, set_session, traced
 from app.core.vector_store.schemas import SearchResult
 from app.models.document import DocumentStatus
 from app.schemas.chat import ChatMetadata, TokenUsage
@@ -99,6 +100,7 @@ class RAGService:
         self.compressor = ContextualCompressor()
         self.hyde = HyDEGenerator()
 
+    @traced("rag.ask", SpanKind.CHAIN)
     async def ask(
         self,
         question: str,
@@ -126,6 +128,7 @@ class RAGService:
             user_id=user_id,
             tenant_id=tenant_id,
         )
+        set_session(conversation.id)
 
         chat_history = self.conversation_svc.get_history_as_messages(conversation)
 
@@ -155,6 +158,7 @@ class RAGService:
                 content=direct_response,
             )
             await self.db.commit()
+            set_output(direct_response)
 
             return {
                 "answer": direct_response,
@@ -163,18 +167,8 @@ class RAGService:
                 "metadata": self._metadata(plan, conversation.id, start_time),
             }
 
-        # ─── Step 4: Execute retrieval ────────────────────────
-        all_results = await self._execute_retrieval(
-            plan=plan,
-            tenant_id=tenant_id,
-            document_ids=document_ids,
-        )
-
-        # ─── Step 5: Post-process results ─────────────────────
-        all_results = await self._compress(plan, all_results)
-
-        # Limit to planned chunk count
-        final_results = all_results[: plan.num_chunks]
+        # ─── Steps 4-5: Retrieve and post-process ─────────────
+        final_results = await self._retrieve(plan, tenant_id, document_ids)
 
         # ─── Step 6: Build prompt and generate ────────────────
         prompt = self.prompt_builder.build(
@@ -210,6 +204,7 @@ class RAGService:
             sources=sources,
         )
         await self.db.commit()
+        set_output(llm_response.content)
 
         # ─── Step 8: Format response ─────────────────────────
         return {
@@ -293,6 +288,25 @@ class RAGService:
             lines.append(f"- {document.title}{note}")
         return f"{heading}:\n\n" + "\n".join(lines)
 
+    @traced("rag.retrieve", SpanKind.RETRIEVER)
+    async def _retrieve(
+        self,
+        plan: QueryPlan,
+        tenant_id: UUID,
+        document_ids: list[UUID] | None,
+    ) -> list[SearchResult]:
+        """Run the planned searches, compress, and keep the planned chunk count."""
+        set_input(plan.rewritten_query)
+        results = await self._execute_retrieval(
+            plan=plan,
+            tenant_id=tenant_id,
+            document_ids=document_ids,
+        )
+        results = await self._compress(plan, results)
+        final_results = results[: plan.num_chunks]
+        record_documents(final_results)
+        return final_results
+
     async def _execute_retrieval(
         self,
         plan: QueryPlan,
@@ -374,6 +388,7 @@ class RAGService:
             }
         return compressed
 
+    @traced("rag.ask_stream", SpanKind.CHAIN)
     async def ask_stream(
         self,
         question: str,
@@ -395,6 +410,7 @@ class RAGService:
             user_id=user_id,
             tenant_id=tenant_id,
         )
+        set_session(conversation.id)
 
         chat_history = self.conversation_svc.get_history_as_messages(conversation)
 
@@ -417,23 +433,14 @@ class RAGService:
                 content=direct_response,
             )
             await self.db.commit()
+            set_output(direct_response)
 
             yield f"data: {json.dumps({'type': 'token', 'content': direct_response})}\n\n"
             metadata = self._metadata(plan, conversation.id, start_time)
             yield f"data: {json.dumps({'type': 'done', 'conversation_id': str(conversation.id), 'metadata': metadata})}\n\n"
             return
 
-        # Execute retrieval
-        all_results = await self._execute_retrieval(
-            plan=plan,
-            tenant_id=tenant_id,
-            document_ids=document_ids,
-        )
-
-        all_results = await self._compress(plan, all_results)
-
-        # Limit to planned chunk count
-        final_results = all_results[: plan.num_chunks]
+        final_results = await self._retrieve(plan, tenant_id, document_ids)
 
         prompt = self.prompt_builder.build(
             question=plan.rewritten_query,
@@ -475,6 +482,7 @@ class RAGService:
             sources=sources,
         )
         await self.db.commit()
+        set_output(complete_answer)
 
         metadata = self._metadata(
             plan, conversation.id, start_time, prompt.results, self.llm.last_stream
