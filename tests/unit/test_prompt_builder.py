@@ -1,6 +1,7 @@
 """The prompt reports exactly which search results it contains."""
 
 from app.core.llm import prompt_builder
+from app.core.llm.base import LLMMessage
 from app.core.llm.prompt_builder import PromptBuilder
 from app.core.vector_store import SearchResult
 
@@ -41,3 +42,15 @@ def test_no_results_fit(monkeypatch):
 
     assert prompt.results == []
     assert "No relevant documents were found." in prompt.messages[-1].content
+
+
+def test_chat_history_is_included(monkeypatch):
+    history = [
+        LLMMessage(role="user", content="Earlier question"),
+        LLMMessage(role="assistant", content="Earlier answer"),
+    ]
+
+    prompt = _builder(monkeypatch, 100).build("Question?", [_result("first")], chat_history=history)
+
+    assert prompt.messages[1:3] == history
+    assert prompt.messages[-1].role == "user"
