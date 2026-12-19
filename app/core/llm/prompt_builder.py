@@ -206,7 +206,7 @@ class PromptBuilder:
 
         return "\n".join(context_parts), results[: len(context_parts)]
 
-    def _trim_history(self, history: list[LLMMessage], a) -> list[LLMMessage]:
+    def _trim_history(self, history: list[LLMMessage]) -> list[LLMMessage]:
         """
         Trim conversation history to fit within token budget.
 
