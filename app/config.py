@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.5  # Low = more deterministic
     llm_top_p: float = 1.0
 
+    # ─── Tracing (Arize AX) ────────────────────────────────────
+    # Tracing is on only when both the space ID and API key are set
+    arize_space_id: str = ""
+    arize_api_key: str = ""
+    arize_project_name: str = "rioai"
+
     # ---- Token budgeting ----
     max_context_tokens: int = 4000
     max_content_token: int = 4000

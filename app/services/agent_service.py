@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.agent.builtin_tools import create_tool_registry
 from app.core.agent.executor import AgentExecutor
 from app.core.agent.guardrails import AgentGuardrails
+from app.core.tracing import SpanKind, set_output, set_session, traced
 from app.schemas.agent import AgentMetadata, AgentResponse, AgentStepTrace
 from app.services.conversation_service import ConversationService
 
@@ -40,6 +41,7 @@ class AgentService:
         self.db = db
         self.conversation_svc = ConversationService(db)
 
+    @traced("agent.run", SpanKind.AGENT)
     async def run(
         self,
         question: str,
@@ -59,6 +61,7 @@ class AgentService:
             user_id=user_id,
             tenant_id=tenant_id,
         )
+        set_session(conversation.id)
 
         history = self.conversation_svc.get_history_as_messages(conversation)
         chat_history = [{"role": m.role, "content": m.content} for m in history]
@@ -80,6 +83,7 @@ class AgentService:
             model_used="gpt-4o (agent)",
         )
         await self.db.commit()
+        set_output(result.answer)
 
         # Format response
         trace = [
@@ -110,6 +114,7 @@ class AgentService:
             metadata=metadata,
         )
 
+    @traced("agent.run_stream", SpanKind.AGENT)
     async def run_stream(
         self,
         question: str,
@@ -127,6 +132,7 @@ class AgentService:
             user_id=user_id,
             tenant_id=tenant_id,
         )
+        set_session(conversation.id)
 
         history = self.conversation_svc.get_history_as_messages(conversation)
         chat_history = [{"role": m.role, "content": m.content} for m in history]
@@ -147,6 +153,7 @@ class AgentService:
 
         # Save to conversation
         answer_text = "".join(full_answer)
+        set_output(answer_text)
         if answer_text:
             await self.conversation_svc.add_message(
                 conversation=conversation,

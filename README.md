@@ -119,6 +119,7 @@ The env file in this example is passed by Docker as process variables. In a depl
 | `OPENAI_API_KEY` | Environment-specific OpenAI key. |
 | `ALLOWED_ORIGINS` | Explicit frontend origins when the frontend calls the API cross-origin. |
 | `STORAGE_BACKEND` | Use `s3` with the object storage settings in the template, or `local` with a persistent writable upload path. |
+| `ARIZE_SPACE_ID`, `ARIZE_API_KEY` | Optional. When both are set, OpenAI calls and RAG, agent and tool steps are traced to Arize AX under `ARIZE_PROJECT_NAME` (default `rioai`). Traces include questions, answers and retrieved document text. Run `uv run evals/rag_evals.py` to score recent RAG answers and log the results back to those traces. |
 
 For Docker with `STORAGE_BACKEND=local`, add `--mount source=cognix-api-uploads,target=/app/uploads` to `docker run`. The image defaults to `/app/uploads` and runs as UID/GID 1000. Override the path with `STORAGE_LOCAL_PATH` if you mount the volume elsewhere.
 

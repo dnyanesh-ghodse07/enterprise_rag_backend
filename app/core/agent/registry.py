@@ -12,10 +12,14 @@ ADDING A NEW TOOL:
 That's it. The agent automatically sees the new tool.
 """
 
+import json
 import logging
 from typing import Any
 
+from openinference.semconv.trace import SpanAttributes
+
 from app.core.agent.tools import Tool
+from app.core.tracing import SpanKind, set_error, set_output, span
 
 logger = logging.getLogger(__name__)
 
@@ -63,10 +67,22 @@ class ToolRegistry:
         if not tool.handler:
             return f"Error: Tool '{name}' has no handler."
 
-        try:
-            result = await tool.handler(**arguments)
-            logger.info(f"Tool '{name}' executed successfully")
-            return str(result)
-        except Exception as e:
-            logger.error(f"Tool '{name}' failed: {e}")
-            return f"Error executing {name}: {str(e)}"
+        parameters = json.dumps(arguments, default=str)
+        with span(
+            name,
+            SpanKind.TOOL,
+            {
+                SpanAttributes.TOOL_NAME: name,
+                SpanAttributes.TOOL_PARAMETERS: parameters,
+                SpanAttributes.INPUT_VALUE: parameters,
+            },
+        ):
+            try:
+                result = str(await tool.handler(**arguments))
+                logger.info(f"Tool '{name}' executed successfully")
+            except Exception as e:
+                logger.error(f"Tool '{name}' failed: {e}")
+                set_error(e)
+                return f"Error executing {name}: {str(e)}"
+            set_output(result)
+            return result
