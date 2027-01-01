@@ -18,6 +18,7 @@ This saves API costs for obvious cases (greetings, simple facts)
 while using the LLM for nuanced classification.
 """
 
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -202,60 +203,77 @@ def classify_query(query: str) -> QueryClassification:
     )
 
 
-async def classify_query_llm(query: str) -> QueryClassification:
-    """
-    Classify a query using the LLM (for ambiguous cases).
+# Chunk count and temperature for each type, as the rule-based results use
+_TYPE_DEFAULTS = {
+    QueryType.FACTUAL: (3, 0.0),
+    QueryType.ANALYTICAL: (8, 0.2),
+    QueryType.COMPARISON: (8, 0.1),
+    QueryType.SUMMARIZATION: (10, 0.3),
+    QueryType.CONVERSATIONAL: (0, 0.7),
+    QueryType.META: (0, 0.3),
+}
 
-    More accurate than rule-based but costs ~$0.001 per call.
-    Used when rule-based confidence is below threshold.
-    """
-    llm = OpenAIClient(model="gpt-4o-mini")
-
-    prompt = f"""Classify this user query into exactly one category.
+_LLM_PROMPT = """Classify this user message into exactly one category.
 
 Categories:
-- factual: Simple fact extraction (what, when, who, how much)
-- analytical: Requires reasoning (why, how, explain, analyze)
-- comparison: Comparing two or more things
-- summarization: Requesting a summary or overview
-- conversational: Greetings, thanks, small talk (NOT document questions)
-- meta: Questions about documents/system themselves
+- factual: A question about facts in the user's documents (what, when, who, how much)
+- analytical: A question needing reasoning over the documents (why, how, explain)
+- comparison: Comparing two or more things in the documents
+- summarization: Asking for a summary or overview of document content
+- conversational: Only greetings, thanks or small talk, with no question about documents
+- meta: Asking which or how many documents or files exist, not about their content
 
-Query: "{query}"
+If the message mixes small talk with a document question, use the document question's category.
+The message may be a follow-up in a conversation; a follow-up about an earlier topic is a
+document question, never conversational.
+
+Message: {query}
 
 Respond with ONLY a JSON object:
-{{"type": "category_name", "confidence": 0.0-1.0, "reasoning": "brief explanation"}}"""
+{{"type": "category_name", "confidence": 0.0-1.0}}"""
+
+
+def parse_llm_classification(content: str) -> QueryClassification:
+    """Parse the classifier LLM's JSON reply. Raises ValueError if it is unusable."""
+    text = content.strip()
+    if text.startswith("```"):  # Models sometimes wrap JSON in a code fence
+        text = text.strip("`").removeprefix("json").strip()
 
     try:
-        response = await llm.generate(
-            messages=[LLMMessage(role="user", content=prompt)],
-            temperature=0.0,
-            max_tokens=100,
-        )
+        result = json.loads(text)
+        query_type = QueryType(str(result["type"]).strip().lower())
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"Unusable classifier reply: {content[:200]!r}") from exc
 
-        import json
+    try:
+        confidence = min(max(float(result.get("confidence", 0.8)), 0.0), 1.0)
+    except TypeError, ValueError:
+        confidence = 0.8
+    chunks, temperature = _TYPE_DEFAULTS[query_type]
 
-        result = json.loads(response.content)
-        query_type = QueryType(result["type"])
+    return QueryClassification(
+        query_type=query_type,
+        confidence=confidence,
+        # Not asked for: it is written after the type, so it cannot improve it, and costs ~400 ms
+        reasoning="LLM classification",
+        suggested_chunks=chunks,
+        suggested_temperature=temperature,
+    )
 
-        # Map to chunk recommendations
-        chunk_map = {
-            QueryType.FACTUAL: (3, 0.0),
-            QueryType.ANALYTICAL: (8, 0.2),
-            QueryType.COMPARISON: (8, 0.1),
-            QueryType.SUMMARIZATION: (10, 0.3),
-            QueryType.CONVERSATIONAL: (0, 0.7),
-            QueryType.META: (0, 0.3),
-        }
-        chunks, temp = chunk_map.get(query_type, (5, 0.1))
 
-        return QueryClassification(
-            query_type=query_type,
-            confidence=result.get("confidence", 0.8),
-            reasoning=result.get("reasoning", "LLM classification"),
-            suggested_chunks=chunks,
-            suggested_temperature=temp,
-        )
-    except Exception as e:
-        logger.warning(f"LLM classification failed: {e}, using rule-based")
-        return classify_query(query)
+async def classify_query_llm(query: str, llm: OpenAIClient | None = None) -> QueryClassification:
+    """
+    Classify a query using the LLM, for messages the rules are unsure about.
+
+    Costs one small LLM call. Raises if the call fails or the reply is
+    unusable, so the caller can keep the rule-based result and record why.
+    """
+    llm = llm or OpenAIClient(model="gpt-4o-mini")
+    # json.dumps quotes the message, so it cannot break out of the prompt's structure
+    prompt = _LLM_PROMPT.format(query=json.dumps(query))
+    response = await llm.generate(
+        messages=[LLMMessage(role="user", content=prompt)],
+        temperature=0.0,
+        max_tokens=100,
+    )
+    return parse_llm_classification(response.content)

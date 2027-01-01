@@ -19,11 +19,14 @@ ROUTING TABLE:
 import logging
 from dataclasses import dataclass, field
 
+from app.config import get_settings
+from app.core.llm import OpenAIClient
 from app.core.llm.base import LLMMessage
 from app.core.query_intelligence.classifier import (
     QueryClassification,
     QueryType,
     classify_query,
+    classify_query_llm,
 )
 from app.core.query_intelligence.rewriter import QueryRewriter
 from app.core.query_intelligence.hyde import HyDEGenerator
@@ -48,6 +51,7 @@ class QueryPlan:
     use_hyde: bool = False
     use_compression: bool = False
     use_multi_query: bool = False
+    use_rerank: bool = False
     skip_retrieval: bool = False
     num_chunks: int = 5
     temperature: float = 0.1
@@ -69,6 +73,7 @@ class QueryRouter:
         self.rewriter = QueryRewriter()
         self.hyde_generator = HyDEGenerator()
         self.multi_query_gen = MultiQueryGenerator()
+        self.classifier_llm = OpenAIClient(model=get_settings().classifier_llm_model)
 
     async def plan(
         self,
@@ -94,6 +99,13 @@ class QueryRouter:
                 "confidence": classification.confidence,
                 "reason": classification.reasoning,
             }
+
+        settings = get_settings()
+        if (
+            settings.classifier_llm_fallback
+            and classification.confidence < settings.classifier_llm_threshold
+        ):
+            classification = await self._classify_with_llm(query, classification, trace)
 
         logger.info(
             f"Query classified: type={classification.query_type.value}, "
@@ -139,6 +151,7 @@ class QueryRouter:
             search_queries=[rewritten],
             num_chunks=classification.suggested_chunks,
             temperature=classification.suggested_temperature,
+            use_rerank=get_settings().rerank_enabled,
             trace=trace,
         )
 
@@ -163,6 +176,35 @@ class QueryRouter:
                 plan.use_hyde = True
 
         return plan
+
+    async def _classify_with_llm(
+        self,
+        query: str,
+        rule_based: QueryClassification,
+        trace: ProcessingTrace,
+    ) -> QueryClassification:
+        """Ask the LLM to classify; keep the rule-based result if it fails."""
+        with trace.step("classify_query", method="llm_classifier") as step:
+            step.details = {
+                "rule_based_type": rule_based.query_type.value,
+                "rule_based_confidence": rule_based.confidence,
+            }
+            try:
+                classification = await classify_query_llm(query, self.classifier_llm)
+            except Exception as exc:
+                logger.warning(
+                    "LLM classification failed, keeping rule-based result", exc_info=True
+                )
+                step.status = "fallback"
+                step.details["error"] = type(exc).__name__
+                return rule_based
+
+            step.details |= {
+                "query_type": classification.query_type.value,
+                "confidence": classification.confidence,
+                "reason": classification.reasoning,
+            }
+        return classification
 
     async def _expand_query(self, query: str, trace: ProcessingTrace) -> list[str]:
         """Return the query and alternative phrasings of it."""

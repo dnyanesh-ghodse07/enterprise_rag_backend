@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import aclosing, contextmanager
 from typing import TYPE_CHECKING, Any
 
-from openinference.semconv.trace import DocumentAttributes, SpanAttributes
+from openinference.semconv.trace import DocumentAttributes, RerankerAttributes, SpanAttributes
 from openinference.semconv.trace import OpenInferenceSpanKindValues as SpanKind
 from opentelemetry import trace
 from opentelemetry.trace import Span, Status, StatusCode
@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 __all__ = [
     "SpanKind",
     "record_documents",
+    "record_reranker",
     "set_error",
     "set_input",
     "set_output",
@@ -166,25 +167,52 @@ def set_error(exc: BaseException) -> None:
     current.set_status(Status(StatusCode.ERROR, f"{type(exc).__name__}: {exc}"))
 
 
+def _document_attributes(prefix: str, results: Sequence["SearchResult"]) -> dict[str, Any]:
+    """OpenInference attributes for a list of chunks, under `prefix.<index>`."""
+    attributes: dict[str, Any] = {}
+    for i, result in enumerate(results):
+        item = f"{prefix}.{i}"
+        attributes |= {
+            f"{item}.{DocumentAttributes.DOCUMENT_ID}": result.chunk_id,
+            f"{item}.{DocumentAttributes.DOCUMENT_CONTENT}": result.content,
+            f"{item}.{DocumentAttributes.DOCUMENT_SCORE}": result.score,
+            f"{item}.{DocumentAttributes.DOCUMENT_METADATA}": json.dumps(
+                {
+                    "document_id": result.document_id,
+                    "document_title": result.document_title,
+                    "page_number": result.page_number,
+                    "version": result.version,
+                }
+            ),
+        }
+    return attributes
+
+
 def record_documents(results: Sequence["SearchResult"]) -> None:
     """Record retrieved chunks on the current RETRIEVER span."""
     current = trace.get_current_span()
     if not current.is_recording():
         return
-    for i, result in enumerate(results):
-        prefix = f"{SpanAttributes.RETRIEVAL_DOCUMENTS}.{i}"
-        current.set_attributes(
-            {
-                f"{prefix}.{DocumentAttributes.DOCUMENT_ID}": result.chunk_id,
-                f"{prefix}.{DocumentAttributes.DOCUMENT_CONTENT}": result.content,
-                f"{prefix}.{DocumentAttributes.DOCUMENT_SCORE}": result.score,
-                f"{prefix}.{DocumentAttributes.DOCUMENT_METADATA}": json.dumps(
-                    {
-                        "document_id": result.document_id,
-                        "document_title": result.document_title,
-                        "page_number": result.page_number,
-                        "version": result.version,
-                    }
-                ),
-            }
-        )
+    current.set_attributes(_document_attributes(SpanAttributes.RETRIEVAL_DOCUMENTS, results))
+
+
+def record_reranker(
+    query: str,
+    model_name: str,
+    top_k: int,
+    input_results: Sequence["SearchResult"],
+    output_results: Sequence["SearchResult"],
+) -> None:
+    """Record a rerank's input and output chunks on the current RERANKER span."""
+    current = trace.get_current_span()
+    if not current.is_recording():
+        return
+    current.set_attributes(
+        {
+            RerankerAttributes.RERANKER_QUERY: query,
+            RerankerAttributes.RERANKER_MODEL_NAME: model_name,
+            RerankerAttributes.RERANKER_TOP_K: top_k,
+            **_document_attributes(RerankerAttributes.RERANKER_INPUT_DOCUMENTS, input_results),
+            **_document_attributes(RerankerAttributes.RERANKER_OUTPUT_DOCUMENTS, output_results),
+        }
+    )

@@ -67,6 +67,7 @@ class ChatMetadata(BaseModel):
     multi_query_used: bool = False
     hyde_used: bool = False
     compression_used: bool = False
+    rerank_used: bool = False
     total_time_ms: float
 
 

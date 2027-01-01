@@ -1,12 +1,12 @@
 """
 Enhanced RAG service with query intelligence.
 
-UPGRADES FROM DAY 6:
 1. Query classification → adapts strategy per question
 2. Query rewriting → better search for follow-ups
 3. Multi-query retrieval → broader coverage
 4. HyDE → better embeddings for vague queries
 5. Contextual compression → less noise in context
+   (optional) Cross-encoder reranking → best chunks first
 6. Conversational handling → no unnecessary search
 """
 
@@ -28,8 +28,19 @@ from app.core.query_intelligence import (
     QueryPlan,
     QueryRouter,
     QueryType,
+    get_reranker,
 )
-from app.core.tracing import SpanKind, record_documents, set_input, set_output, set_session, traced
+from app.core.tracing import (
+    SpanKind,
+    record_documents,
+    record_reranker,
+    set_error,
+    set_input,
+    set_output,
+    set_session,
+    span,
+    traced,
+)
 from app.core.vector_store.schemas import SearchResult
 from app.models.document import DocumentStatus
 from app.schemas.chat import ChatMetadata, TokenUsage
@@ -85,7 +96,7 @@ class RAGService:
     1. Classify query → determine strategy
     2. Rewrite query → improve search quality
     3. Retrieve → search with optimal strategy
-    4. Post-process → compress, re-rank
+    4. Post-process → rerank (if enabled), keep the planned chunk count, compress
     5. Generate → LLM with optimized context
     6. Persist → save to conversation history
     """
@@ -99,6 +110,7 @@ class RAGService:
         self.router = QueryRouter()
         self.compressor = ContextualCompressor()
         self.hyde = HyDEGenerator()
+        self.reranker = get_reranker()
 
     @traced("rag.ask", SpanKind.CHAIN)
     async def ask(
@@ -140,7 +152,8 @@ class RAGService:
             f"chunks={plan.num_chunks}, "
             f"multi_query={plan.use_multi_query}, "
             f"hyde={plan.use_hyde}, "
-            f"compress={plan.use_compression}"
+            f"compress={plan.use_compression}, "
+            f"rerank={plan.use_rerank}"
         )
 
         # ─── Step 3: Handle non-retrieval queries ─────────────
@@ -245,6 +258,7 @@ class RAGService:
             multi_query_used=plan.trace.used("multi_query"),
             hyde_used=plan.trace.used("hyde"),
             compression_used=plan.trace.used("llm_extraction"),
+            rerank_used=plan.trace.used("cross_encoder"),
             total_time_ms=round((time.time() - start_time) * 1000, 2),
         )
         if llm_response:
@@ -295,15 +309,16 @@ class RAGService:
         tenant_id: UUID,
         document_ids: list[UUID] | None,
     ) -> list[SearchResult]:
-        """Run the planned searches, compress, and keep the planned chunk count."""
+        """Run the planned searches, rerank, keep the planned chunk count, and compress."""
         set_input(plan.rewritten_query)
         results = await self._execute_retrieval(
             plan=plan,
             tenant_id=tenant_id,
             document_ids=document_ids,
         )
-        results = await self._compress(plan, results)
-        final_results = results[: plan.num_chunks]
+        results = await self._rerank(plan, results)
+        # Cut before compressing, so compression only pays for chunks the model sees
+        final_results = await self._compress(plan, results[: plan.num_chunks])
         record_documents(final_results)
         return final_results
 
@@ -324,13 +339,17 @@ class RAGService:
         Returns unique chunks, best first.
         """
         result_lists: list[list[SearchResult]] = []
+        # Reranking needs a larger pool to choose the best chunks from
+        limit = (
+            max(plan.num_chunks, settings.rerank_candidates) if plan.use_rerank else plan.num_chunks
+        )
 
         for query in plan.search_queries:
             with plan.trace.step("search", method="hybrid") as step:
                 results = await self.search.hybrid_search(
                     query=query,
                     tenant_id=tenant_id,
-                    limit=plan.num_chunks,
+                    limit=limit,
                     document_ids=document_ids,
                 )
                 step.method = results.search_type
@@ -355,7 +374,7 @@ class RAGService:
                 results = await self.search.vector_search(
                     query_vector=hyde_vector,
                     tenant_id=tenant_id,
-                    limit=plan.num_chunks,
+                    limit=limit,
                     document_ids=document_ids,
                 )
                 step.details = {
@@ -372,6 +391,43 @@ class RAGService:
                 "chunk_limit": plan.num_chunks,
             }
         return merged
+
+    async def _rerank(self, plan: QueryPlan, results: list[SearchResult]) -> list[SearchResult]:
+        """
+        Reorder results by cross-encoder relevance, if the plan asks for it.
+
+        A failure keeps the retrieval order, so the question is still answered.
+        """
+        if not plan.use_rerank or not results:
+            return results
+
+        model_name = self.reranker.model_name
+        with (
+            plan.trace.step("rerank", method="cross_encoder") as step,
+            span("rag.rerank", SpanKind.RERANKER),
+        ):
+            step.details = {"candidates": len(results), "model": model_name}
+            try:
+                reranked = await self.reranker.rerank(plan.rewritten_query, results)
+            except Exception as exc:
+                logger.warning("Reranking failed, keeping retrieval order", exc_info=True)
+                set_error(exc)
+                step.status = "fallback"
+                step.details["error"] = type(exc).__name__
+                return results
+
+            min_score = settings.rerank_min_score
+            if min_score is not None:
+                reranked = [result for result in reranked if result.score >= min_score]
+
+            kept = reranked[: plan.num_chunks]
+            record_reranker(plan.rewritten_query, model_name, plan.num_chunks, results, kept)
+            step.details |= {
+                "kept": len(kept),
+                "min_score": min_score,
+                "top_score": round(kept[0].score, 4) if kept else None,
+            }
+        return reranked
 
     async def _compress(self, plan: QueryPlan, results: list[SearchResult]) -> list[SearchResult]:
         """Keep only the relevant parts of each chunk, if the plan asks for it."""
