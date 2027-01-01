@@ -64,6 +64,7 @@ def _assert_processed_by_database(metadata):
         "multi_query_used": False,
         "hyde_used": False,
         "compression_used": False,
+        "rerank_used": False,
     }
 
 

@@ -168,6 +168,7 @@ async def test_metadata_summarizes_the_request(client, auth_headers, add_documen
         "multi_query_used": False,
         "hyde_used": True,
         "compression_used": False,
+        "rerank_used": False,
     }
 
 
@@ -189,9 +190,7 @@ async def test_only_sources_in_the_prompt_are_reported(
         select(Message.sources_used).where(Message.role == "assistant")
     )
     assert saved.all() == [1, 1]
-    stored = await db_session.scalars(
-        select(Message.sources).where(Message.role == "assistant")
-    )
+    stored = await db_session.scalars(select(Message.sources).where(Message.role == "assistant"))
     for sources in stored.all():
         assert [source["document_title"] for source in sources] == titles
         assert sources[0]["content"]

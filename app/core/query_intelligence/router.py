@@ -19,6 +19,7 @@ ROUTING TABLE:
 import logging
 from dataclasses import dataclass, field
 
+from app.config import get_settings
 from app.core.llm.base import LLMMessage
 from app.core.query_intelligence.classifier import (
     QueryClassification,
@@ -48,6 +49,7 @@ class QueryPlan:
     use_hyde: bool = False
     use_compression: bool = False
     use_multi_query: bool = False
+    use_rerank: bool = False
     skip_retrieval: bool = False
     num_chunks: int = 5
     temperature: float = 0.1
@@ -139,6 +141,7 @@ class QueryRouter:
             search_queries=[rewritten],
             num_chunks=classification.suggested_chunks,
             temperature=classification.suggested_temperature,
+            use_rerank=get_settings().rerank_enabled,
             trace=trace,
         )
 

@@ -75,6 +75,7 @@ async def ask_question(
             "multi_query_used": false,
             "hyde_used": true,
             "compression_used": false,
+            "rerank_used": false,
             "total_time_ms": 2310.5
         }
     }

@@ -89,9 +89,18 @@ class Settings(BaseSettings):
         0.2  # min similarity (0.2 is practical for question-to-chunk cosine similarity)
     )
 
+    # ─── Reranking (local cross-encoder) ──────────────────────
+    # On by default; off in tests so no model is loaded or downloaded.
+    rerank_enabled: bool = True
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    rerank_candidates: int = Field(default=30, gt=0)  # results fetched per search to rerank
+    rerank_min_score: float | None = Field(default=None, ge=0, le=1)  # drop chunks below this
+    rerank_cache_dir: str = ""  # model files; "" uses fastembed's default cache
+
     # ─── Qdrant Settings ─────────────────────────────────────
     qdrant_url: str = Field(
-        default="", validation_alias=AliasChoices("QDRANT_URL", "QDRANT_CLUSTER", "CLUSTER")
+        default="",
+        validation_alias=AliasChoices("QDRANT_URL", "QDRANT_CLUSTER", "CLUSTER"),
     )
     qdrant_host: str = "localhost"
     qdrant_port: int = 6333
@@ -114,10 +123,12 @@ class Settings(BaseSettings):
         default="", validation_alias=AliasChoices("s3_access_key", "AWS_ACCESS_KEY_ID")
     )
     s3_secret_key: str = Field(
-        default="", validation_alias=AliasChoices("s3_secret_key", "AWS_SECRET_ACCESS_KEY")
+        default="",
+        validation_alias=AliasChoices("s3_secret_key", "AWS_SECRET_ACCESS_KEY"),
     )
     s3_endpoint_url: str = Field(
-        default="", validation_alias=AliasChoices("s3_endpoint_url", "AWS_ENDPOINT_URL_S3")
+        default="",
+        validation_alias=AliasChoices("s3_endpoint_url", "AWS_ENDPOINT_URL_S3"),
     )
 
     # upload limits
@@ -288,7 +299,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_deployment_settings(self) -> Settings:
-        if self.environment not in (EnvironmentType.STAGING, EnvironmentType.PRODUCTION):
+        if self.environment not in (
+            EnvironmentType.STAGING,
+            EnvironmentType.PRODUCTION,
+        ):
             return self
 
         if self.debug:
@@ -327,6 +341,7 @@ class LocalSettings(Settings):
 class TestingSettings(Settings):
     log_level: str = "WARNING"
     log_format: str = "text"
+    rerank_enabled: bool = False  # Tests stub the reranker; never load the real model
 
 
 class DeploymentSettings(Settings):
