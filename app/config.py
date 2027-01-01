@@ -89,6 +89,13 @@ class Settings(BaseSettings):
         0.2  # min similarity (0.2 is practical for question-to-chunk cosine similarity)
     )
 
+    # ─── Query classification ─────────────────────────────────
+    # Rules classify first; below this confidence an LLM call decides instead.
+    # Plain questions that match no rule get 0.70, so most of them use the LLM.
+    classifier_llm_fallback: bool = True
+    classifier_llm_threshold: float = Field(default=0.75, ge=0, le=1)
+    classifier_llm_model: str = "gpt-4o-mini"
+
     # ─── Reranking (local cross-encoder) ──────────────────────
     # On by default; off in tests so no model is loaded or downloaded.
     rerank_enabled: bool = True
@@ -342,6 +349,7 @@ class TestingSettings(Settings):
     log_level: str = "WARNING"
     log_format: str = "text"
     rerank_enabled: bool = False  # Tests stub the reranker; never load the real model
+    classifier_llm_fallback: bool = False  # Never call the real OpenAI API
 
 
 class DeploymentSettings(Settings):
